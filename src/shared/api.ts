@@ -10,6 +10,7 @@ import type {
   PendingResponse,
   Project,
   RemoteInfo,
+  SearchResult,
   Settings,
 } from './types.ts'
 import type { EffortLevel } from './effort.ts'
@@ -23,11 +24,15 @@ export interface FolderInfo {
 export interface CamApi {
   getState(): Promise<AppState>
   getChat(sessionId: string): Promise<ChatItem[]>
+  /** Sessions whose title or messages (yours and Claude's, not tool output) hold every word. */
+  search(query: string): Promise<SearchResult>
 
   createProject(input: NewProjectInput): Promise<Project>
   /** effort: '' goes back to Claude Code's default (undefined would vanish over the WebSocket). */
   updateProject(id: string, patch: Partial<Omit<Project, 'effort'>> & { effort?: EffortLevel | '' }): Promise<void>
   removeProject(id: string): Promise<void>
+  /** Sets the sidebar order of projects: every project id, first to last. */
+  reorderProjects(ids: string[]): Promise<void>
   pickFolder(defaultPath?: string): Promise<string | null>
   openFolder(path: string): Promise<void>
   knownFolders(): Promise<KnownFolder[]>
@@ -97,9 +102,11 @@ export interface CamClientBridge {
 export const INVOKE_CHANNELS = [
   'getState',
   'getChat',
+  'search',
   'createProject',
   'updateProject',
   'removeProject',
+  'reorderProjects',
   'pickFolder',
   'openFolder',
   'knownFolders',

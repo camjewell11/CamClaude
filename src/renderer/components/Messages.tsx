@@ -49,9 +49,9 @@ export const MarkdownText = memo(function MarkdownText({ text }: { text: string 
 export const Message = memo(function Message({ item }: { item: ChatItem }) {
   switch (item.kind) {
     case 'user':
-      if (item.isHandoff) return <HandoffMessage text={item.text} />
+      if (item.isHandoff) return <HandoffMessage id={item.id} text={item.text} />
       return (
-        <div className="msg-user">
+        <div className="msg-user" data-item={item.id}>
           {item.files && <UserFiles files={item.files} />}
           {item.images && <UserImages images={item.images} />}
           {item.text}
@@ -59,7 +59,7 @@ export const Message = memo(function Message({ item }: { item: ChatItem }) {
       )
     case 'assistant':
       return (
-        <div className="msg-assistant prose">
+        <div className="msg-assistant prose" data-item={item.id}>
           <MarkdownText text={item.text} />
         </div>
       )
@@ -75,11 +75,11 @@ export const Message = memo(function Message({ item }: { item: ChatItem }) {
   }
 })
 
-function HandoffMessage({ text }: { text: string }) {
+function HandoffMessage({ id, text }: { id: string; text: string }) {
   const [open, setOpen] = useState(false)
   const body = text.split(/\n---\n/).slice(1).join('\n---\n') || text
   return (
-    <div className="msg-handoff">
+    <div className="msg-handoff" data-item={id}>
       <button className="handoff-head" onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <HandoffIcon size={14} />
         <span>Continuing from a handoff</span>

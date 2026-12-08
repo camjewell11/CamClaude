@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import { movedIds } from '@shared/order'
 import type { AppState, Project, RateWindow, SessionView, UsageRow } from '@shared/types'
 import type { View } from '../App'
 import { ago, cam, clock, indicator, INDICATOR_LABEL, money, type Indicator } from '../util'
-import { ArchiveIcon, ChevronIcon, GearIcon, MoreIcon, PlusIcon } from './Icons'
+import { ArchiveIcon, ChevronIcon, GearIcon, GripIcon, MoreIcon, PlusIcon, SearchIcon } from './Icons'
 import { Menu, type MenuItem } from './Menu'
 import { useLongPress } from '../touch'
 
@@ -19,6 +20,8 @@ interface Props {
 
 type Filter = 'all' | 'attention' | 'working'
 
+const DRAG_TYPE = 'application/x-camclaude-project'
+
 export function StatusDot({ value, title }: { value: Indicator; title?: string }) {
   return <span className={`dot dot-${value}`} title={title ?? INDICATOR_LABEL[value]} aria-label={INDICATOR_LABEL[value]} />
 }
@@ -26,6 +29,20 @@ export function StatusDot({ value, title }: { value: Indicator; title?: string }
 export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onProjectSettings, onSettings }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
   const [showArchived, setShowArchived] = useState(false)
+  /** The project being dragged, and where it would land. */
+  const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null)
+  const ids = state.projects.map(p => p.id)
+  const move = (id: string, to: number) => {
+    const next = movedIds(ids, id, to)
+    if (next.join() !== ids.join()) void cam().reorderProjects(next)
+  }
+  const drop = () => {
+    if (drag?.over && drag.over !== drag.id) {
+      const rest = ids.filter(x => x !== drag.id)
+      move(drag.id, rest.indexOf(drag.over) + (drag.after ? 1 : 0))
+    }
+    setDrag(null)
+  }
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000)
@@ -68,6 +85,13 @@ export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onP
         <button className="side-button" onClick={onNewProject} title="New project (Ctrl+Shift+N)">
           <PlusIcon /> New project
         </button>
+        <button
+          className={`side-button ${view.kind === 'search' ? 'selected' : ''}`}
+          onClick={() => onSelect({ kind: 'search' })}
+          title="Search all conversations (Ctrl+K)"
+        >
+          <SearchIcon /> Search
+        </button>
       </div>
 
       <div className="glance" role="group" aria-label="Session status">
@@ -103,10 +127,18 @@ export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onP
             </button>
           </div>
         )}
-        {state.projects.map(p => (
+        {state.projects.map((p, i) => (
           <ProjectGroup
             key={p.id}
             project={p}
+            position={{ index: i, count: state.projects.length }}
+            onMove={to => move(p.id, to)}
+            drop={drag && drag.over === p.id && drag.id !== p.id ? (drag.after ? 'after' : 'before') : undefined}
+            dragging={drag?.id === p.id}
+            onDragStart={() => setDrag({ id: p.id })}
+            onDragOver={after => setDrag(d => (d && (d.over !== p.id || d.after !== after) ? { ...d, over: p.id, after } : d))}
+            onDrop={drop}
+            onDragEnd={() => setDrag(null)}
             sessions={state.sessions
               .filter(s => s.projectId === p.id && visible(s))
               .sort((a, b) => Number(a.archived) - Number(b.archived) || b.lastActivity - a.lastActivity)}
@@ -146,6 +178,15 @@ export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onP
 
 function ProjectGroup(props: {
   project: Project
+  position: { index: number; count: number }
+  onMove: (to: number) => void
+  /** Where a dragged project would land against this one. */
+  drop?: 'before' | 'after'
+  dragging: boolean
+  onDragStart: () => void
+  onDragOver: (after: boolean) => void
+  onDrop: () => void
+  onDragEnd: () => void
   sessions: SessionView[]
   allForProject: SessionView[]
   usage?: UsageRow
@@ -169,12 +210,35 @@ function ProjectGroup(props: {
     { label: 'New session', onClick: props.onNewSession },
     { label: 'Project settings…', onClick: props.onSettings },
     ...(cam().isRemote ? [] : [{ label: 'Open folder', onClick: () => void cam().openFolder(project.folder) }]),
+    { label: 'Move up', disabled: props.position.index === 0, onClick: () => props.onMove(props.position.index - 1) },
+    { label: 'Move down', disabled: props.position.index === props.position.count - 1, onClick: () => props.onMove(props.position.index + 1) },
   ]
 
   return (
-    <section className="project">
+    <section
+      className={['project', props.dragging && 'dragging', props.drop && `drop-${props.drop}`].filter(Boolean).join(' ')}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        const box = e.currentTarget.getBoundingClientRect()
+        props.onDragOver(e.clientY > box.top + Math.min(box.height, 60) / 2)
+      }}
+      onDrop={e => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+        e.preventDefault()
+        props.onDrop()
+      }}
+    >
       <div
         className="project-head"
+        draggable
+        onDragStart={e => {
+          e.dataTransfer.setData(DRAG_TYPE, project.id)
+          e.dataTransfer.effectAllowed = 'move'
+          props.onDragStart()
+        }}
+        onDragEnd={props.onDragEnd}
         {...headPress}
       >
         <button
@@ -205,6 +269,9 @@ function ProjectGroup(props: {
           )}
         </button>
         <span className="project-tools">
+          <span className="project-grip" title="Drag to reorder" aria-hidden="true">
+            <GripIcon size={14} />
+          </span>
           <button className="icon-button small" onClick={props.onNewSession} title="New session in this project" aria-label="New session">
             <PlusIcon size={14} />
           </button>

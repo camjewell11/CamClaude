@@ -4,7 +4,12 @@ A lightweight desktop app for Claude Code, laid out like the Claude desktop app,
 running several sessions across projects without watching them all the time.
 
 - **Sessions grouped by project.** A project is a folder. The sidebar groups sessions under their
-  project, newest first.
+  project, newest first. Drag a project's header to move it, or use **Move up** and **Move down**
+  in its menu (right-click, or long press on a phone).
+- **Search every conversation.** **Search** in the sidebar (Ctrl+K) finds sessions whose title or
+  messages hold every word you type; quotes keep a phrase together. It searches what you typed and
+  what Claude wrote, including archived sessions, but not tool output. Select a result to open the
+  session at that message.
 - **Projects know their guidance and secrets.** Every session in a project runs in its folder and
   loads its `CLAUDE.md` and `.claude/settings*.json`, plus guidance you set in the app. The
   project's `.env` files are loaded into the session's environment. Claude is told the variable

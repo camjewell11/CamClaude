@@ -113,6 +113,17 @@ export class Store {
     this.save()
     return p
   }
+  /** Puts projects in the order of `ids`. Ids it doesn't know are ignored; projects it leaves out keep their order, after the rest. */
+  reorderProjects(ids: readonly string[]): void {
+    const rank = new Map<string, number>()
+    for (const id of ids) if (typeof id === 'string' && !rank.has(id)) rank.set(id, rank.size)
+    const before = this.data.projects.map(p => p.id).join()
+    this.data.projects = this.data.projects
+      .map((p, i) => ({ p, key: rank.get(p.id) ?? rank.size + i }))
+      .sort((a, b) => a.key - b.key)
+      .map(x => x.p)
+    if (this.data.projects.map(p => p.id).join() !== before) this.save()
+  }
   /** Removes the project and its session records from the app. Transcripts on disk stay. */
   removeProject(id: string): void {
     this.data.projects = this.data.projects.filter(p => p.id !== id)

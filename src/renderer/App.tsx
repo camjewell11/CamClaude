@@ -4,6 +4,7 @@ import type { AppState, ChatItem, ChatUpdate } from '@shared/types'
 import { ChatView } from './components/ChatView'
 import { HomeView } from './components/HomeView'
 import { UsageView } from './components/UsageView'
+import { SearchView } from './components/SearchView'
 import { NewProjectDialog } from './components/NewProjectDialog'
 import { ProjectDialog } from './components/ProjectDialog'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -11,7 +12,12 @@ import { Sidebar } from './components/Sidebar'
 import { hideKeyboard, useBackToClose, useDrawerSwipe, useKeyboardDismiss } from './touch'
 import { cam } from './util'
 
-export type View = { kind: 'home'; projectId?: string } | { kind: 'session'; id: string } | { kind: 'usage' }
+export type View =
+  | { kind: 'home'; projectId?: string }
+  /** focus: a chat item to scroll to and mark, from a search result. */
+  | { kind: 'session'; id: string; focus?: string }
+  | { kind: 'usage' }
+  | { kind: 'search' }
 type Dialog = null | { kind: 'newProject' } | { kind: 'project'; id: string } | { kind: 'settings' }
 
 function merge(chats: Record<string, ChatItem[]>, u: ChatUpdate): Record<string, ChatItem[]> {
@@ -29,6 +35,7 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'home' })
   const [chats, setChats] = useState<Record<string, ChatItem[]>>({})
   const [dialog, setDialog] = useState<Dialog>(null)
+  const [searchQuery, setSearchQuery] = useState('')
   const [drawer, setDrawer] = useState(false) // the sidebar on a narrow (phone) screen
   const [connected, setConnected] = useState(true)
   const loaded = useRef(new Set<string>())
@@ -124,6 +131,9 @@ export function App() {
         e.preventDefault()
         if (e.shiftKey) setDialog({ kind: 'newProject' })
         else newSession()
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'f'))) {
+        e.preventDefault()
+        setView({ kind: 'search' })
       }
     }
     window.addEventListener('keydown', onKey)
@@ -170,7 +180,17 @@ export function App() {
             settings={state.settings}
             models={state.models ?? []}
             items={chats[session.id]}
+            focus={view.kind === 'session' ? view.focus : undefined}
             allSessions={state.sessions}
+            onSelect={setView}
+            onMenu={openDrawer}
+            waiting={waiting}
+          />
+        ) : view.kind === 'search' ? (
+          <SearchView
+            state={state}
+            query={searchQuery}
+            onQuery={setSearchQuery}
             onSelect={setView}
             onMenu={openDrawer}
             waiting={waiting}

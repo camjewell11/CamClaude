@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { parseEnv } from './envfiles.ts'
+import { findHits, searchDocs, searchTerms, snippet } from './search.ts'
+import { movedIds } from '../shared/order.ts'
 import {
   isHandoffText,
   isOverLimit,
@@ -535,4 +537,49 @@ test('a session without its own effort follows the project', () => {
   assert.equal(sessionEffort({}, { effort: 'medium' }), 'medium')
   assert.equal(sessionEffort({ effort: 'high' }, { effort: 'medium' }), 'high')
   assert.equal(sessionEffort({}, {}), undefined)
+})
+
+test('searchTerms splits words, keeps quoted phrases, and drops repeats', () => {
+  assert.deepEqual(searchTerms('  Hand  "off now" hand '), ['hand', 'off now'])
+  assert.deepEqual(searchTerms('   '), [])
+  assert.deepEqual(searchTerms('""'), [])
+})
+
+test('findHits needs every term in one message and skips tool output', () => {
+  const log = new ChatLog()
+  log.apply('user', 'u1', { role: 'user', content: 'Set up the Plex status page' })
+  log.apply('assistant', 'a1', {
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'The plex page is up.' },
+      { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'plex status page' } },
+    ],
+  })
+  log.apply('user', 'u2', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'plex page ok' }] })
+  log.apply('user', 'u3', { role: 'user', content: 'status only' })
+  const docs = searchDocs(log.items)
+  assert.deepEqual(
+    docs.map(d => d.itemId),
+    ['u1', 'a1:0', 'u3'],
+  )
+  const { hits, total } = findHits(docs, searchTerms('PLEX page'), 1)
+  assert.equal(total, 2)
+  assert.deepEqual(hits, [{ itemId: 'u1', kind: 'user', snippet: 'Set up the Plex status page' }])
+  assert.equal(findHits(docs, searchTerms('plex missing'), 5).total, 0)
+})
+
+test('snippet centers on the first match and marks cuts', () => {
+  const text = `${'alpha '.repeat(60)}needle here ${'omega '.repeat(60)}`
+  const s = snippet(text, ['needle'], 80)
+  assert.ok(s.startsWith('…') && s.endsWith('…'), s)
+  assert.ok(s.includes('needle here'), s)
+  assert.ok(s.length <= 82, String(s.length))
+  assert.equal(snippet('short\n\ntext', ['text']), 'short text')
+})
+
+test('movedIds moves one id and clamps the index', () => {
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'a', 1), ['b', 'a', 'c'])
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'c', 0), ['c', 'a', 'b'])
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'b', 99), ['a', 'c', 'b'])
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c'])
 })

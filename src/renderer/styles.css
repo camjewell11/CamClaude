@@ -2348,3 +2348,176 @@ html.remote .project-head {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ---- search ------------------------------------------------------------------------------ */
+
+.side-button.selected {
+  background: var(--selected);
+}
+.search-view {
+  overflow-y: auto;
+}
+.search-inner {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 8px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.search-box:focus-within {
+  border-color: var(--accent);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  padding: 11px 0;
+}
+.search-input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+.search-empty,
+.search-more {
+  color: var(--faint);
+  font-size: 13px;
+}
+.search-more {
+  padding: 2px 12px 0;
+}
+.search-session {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  gap: 2px;
+}
+.search-session-head,
+.search-hit {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+.search-session-head:hover,
+.search-hit:hover {
+  background: var(--hover);
+}
+.search-session-head {
+  align-items: baseline;
+}
+.search-session-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-session-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-hit-who {
+  flex: none;
+  width: 48px;
+  color: var(--faint);
+  font-size: 12px;
+  padding-top: 1px;
+}
+.search-hit-text {
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.search-view mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.search-flash {
+  animation: search-flash 2.4s ease-out;
+}
+@keyframes search-flash {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+.msg-assistant.search-flash {
+  border-radius: 8px;
+}
+
+/* ---- project order ----------------------------------------------------------------------- */
+
+.project-grip {
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+  color: var(--faint);
+  cursor: grab;
+}
+.project.dragging {
+  opacity: 0.45;
+}
+.project.drop-before > .project-head {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.project.drop-after {
+  box-shadow: 0 2px 0 var(--accent);
+  border-radius: 0 0 2px 2px;
+}
+
+@media (max-width: 760px) {
+  .search-inner {
+    padding: 8px 12px 32px;
+  }
+  .search-input {
+    font-size: 16px; /* below 16px, iOS zooms the page on focus */
+  }
+  .search-session-head {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .search-session-title {
+    white-space: normal;
+  }
+  .search-session-meta {
+    margin-left: 0;
+  }
+  .search-hit,
+  .search-session-head {
+    min-height: 44px;
+  }
+  .project-grip {
+    display: none; /* drag doesn't work with touch; use Move up and Move down in the menu */
+  }
+}

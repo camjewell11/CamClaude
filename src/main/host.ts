@@ -280,12 +280,18 @@ const REMOTE_KEYS: (keyof Settings)[] = ['remoteEnabled', 'remotePort', 'remoteS
 const handlers: Handlers = {
   getState: async () => state(),
   getChat: id => sessions.getChat(id),
+  search: query => sessions.search(typeof query === 'string' ? query : ''),
   createProject,
   updateProject: async (id, patch) => {
     const before = store.project(id)?.effort
     const { effort, ...rest } = patch
     store.updateProject(id, 'effort' in patch ? { ...rest, effort: cleanEffort(effort) } : rest)
     if (store.project(id)?.effort !== before) await sessions.projectEffortChanged(id)
+    send('state', state())
+  },
+  reorderProjects: async ids => {
+    if (!Array.isArray(ids)) return
+    store.reorderProjects(ids)
     send('state', state())
   },
   removeProject: async id => {

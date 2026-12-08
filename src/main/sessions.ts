@@ -32,10 +32,12 @@ import type {
   PendingResponse,
   Project,
   RateWindow,
+  SearchResult,
   SessionRecord,
   SessionStatus,
   SessionView,
 } from '../shared/types.ts'
+import { findHits, matchesAll, searchDocs, searchTerms, type SearchDoc } from './search.ts'
 import { ChatLog, checkAttachments, safeFileName, splitAttachments, toolSummary, userContent } from './chatlog.ts'
 import { claudeBinary } from './claudeBinary.ts'
 import { loadEnvFiles } from './envfiles.ts'
@@ -143,6 +145,8 @@ export interface SessionManagerEvents {
 export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private readonly live = new Map<string, Live>()
   private readonly chats = new Map<string, ChatLog>()
+  /** Searchable text of sessions not open in `chats`, and the lastActivity it was read at. */
+  private readonly searchCache = new Map<string, { at: number; docs: SearchDoc[] }>()
   private rateLimits = new Map<string, RateWindow>()
   /** Per viewer (the desktop window, each phone): the session it shows while on screen. */
   private readonly watchers = new Map<string, string>()
@@ -248,21 +252,70 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   async getChat(id: string): Promise<ChatItem[]> {
     const existing = this.chats.get(id)
     if (existing) return existing.items
-    const rec = this.store.session(id)
     const log = this.chat(id)
-    if (rec?.hasTranscript) {
-      const project = this.store.project(rec.projectId)
-      try {
-        const messages = await getSessionMessages(id, { dir: project?.folder })
-        for (const m of messages) {
-          if (m.parent_tool_use_id) continue
-          log.apply(m.type, m.uuid, m.message)
-        }
-      } catch (err) {
-        log.add({ kind: 'notice', id: 'load-error', tone: 'error', text: `Could not load this conversation: ${String(err)}` })
+    try {
+      await this.readTranscript(id, log)
+    } catch (err) {
+      log.add({ kind: 'notice', id: 'load-error', tone: 'error', text: `Could not load this conversation: ${String(err)}` })
+    }
+    this.searchCache.delete(id) // `chats` holds it now
+    return log.items
+  }
+
+  /** Applies the session's saved transcript to `log`. Does nothing for a session with none yet. */
+  private async readTranscript(id: string, log: ChatLog): Promise<void> {
+    const rec = this.store.session(id)
+    if (!rec?.hasTranscript) return
+    const project = this.store.project(rec.projectId)
+    const messages = await getSessionMessages(id, { dir: project?.folder })
+    for (const m of messages) {
+      if (m.parent_tool_use_id) continue
+      log.apply(m.type, m.uuid, m.message)
+    }
+  }
+
+  /** The session's searchable messages, read from its transcript unless it's open already. */
+  private async searchDocsFor(rec: SessionRecord): Promise<SearchDoc[]> {
+    const open = this.chats.get(rec.id)
+    if (open) return searchDocs(open.items)
+    const cached = this.searchCache.get(rec.id)
+    if (cached && cached.at === rec.lastActivity) return cached.docs
+    const log = new ChatLog()
+    try {
+      await this.readTranscript(rec.id, log)
+    } catch {
+      return [] // unreadable for now; the next search tries again
+    }
+    const docs = searchDocs(log.items)
+    this.searchCache.set(rec.id, { at: rec.lastActivity, docs })
+    return docs
+  }
+
+  /**
+   * Sessions whose title or messages hold every word of `query`, most recent first. Reads every
+   * transcript the first time, a few at a time; later searches use the cache.
+   */
+  async search(query: string, maxSessions = 50, hitsPerSession = 5): Promise<SearchResult> {
+    const terms = searchTerms(typeof query === 'string' ? query : '')
+    const result: SearchResult = { query, sessions: [], truncated: false }
+    if (!terms.length) return result
+    const recs = [...this.store.sessions].sort((a, b) => b.lastActivity - a.lastActivity)
+    const found: (SearchResult['sessions'][number] | undefined)[] = new Array(recs.length)
+    let next = 0
+    const worker = async () => {
+      while (next < recs.length) {
+        const n = next++
+        const rec = recs[n]
+        const titleMatch = matchesAll(rec.title.toLowerCase(), terms)
+        const { hits, total } = findHits(await this.searchDocsFor(rec), terms, hitsPerSession)
+        if (titleMatch || total) found[n] = { sessionId: rec.id, titleMatch, hits, total }
       }
     }
-    return log.items
+    await Promise.all(Array.from({ length: 4 }, worker))
+    const matched = found.filter(x => x !== undefined)
+    result.sessions = matched.slice(0, maxSessions)
+    result.truncated = matched.length > maxSessions
+    return result
   }
 
   // ---- session lifecycle -------------------------------------------------------------------
@@ -492,6 +545,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   remove(id: string): void {
     this.stop(id)
     this.chats.delete(id)
+    this.searchCache.delete(id)
     this.store.removeSession(id)
     this.changed()
   }

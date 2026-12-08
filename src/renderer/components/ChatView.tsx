@@ -23,13 +23,15 @@ interface Props {
   settings: Settings
   models: ModelChoice[]
   items: ChatItem[] | undefined
+  /** A chat item to scroll to and mark once it's loaded. */
+  focus?: string
   allSessions: SessionView[]
   onSelect: (v: View) => void
   onMenu: () => void
   waiting: number
 }
 
-export function ChatView({ session, project, settings, models, items, allSessions, onSelect, onMenu, waiting }: Props) {
+export function ChatView({ session, project, settings, models, items, focus, allSessions, onSelect, onMenu, waiting }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -41,11 +43,24 @@ export function ChatView({ session, project, settings, models, items, allSession
   const predecessor = session.predecessorId ? allSessions.find(s => s.id === session.predecessorId) : undefined
   const entries = useMemo(() => items && groupToolRuns(items), [items])
 
+  // A search result: scroll to its message once, and mark it for a moment.
+  const focused = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!focus || focused.current === focus || !items) return
+    const target = scroller.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(focus)}"]`)
+    if (!target) return
+    focused.current = focus
+    pinned.current = false
+    target.scrollIntoView({ block: 'center' })
+    target.classList.add('search-flash')
+    setTimeout(() => target.classList.remove('search-flash'), 2400)
+  }, [focus, items])
+
   // Stay at the bottom while new messages arrive, unless you scrolled up to read.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [items, session.pending.length])
+    if (el && pinned.current && !(focus && focused.current !== focus)) el.scrollTop = el.scrollHeight
+  }, [items, session.pending.length, focus])
 
   useEffect(() => setError(''), [session.id])
 

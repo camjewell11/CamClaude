@@ -281,3 +281,30 @@ export const DEFAULT_SETTINGS: Settings = {
   remoteScope: 'tailscale',
   remoteToken: '',
 }
+
+/** One message that matched a search. */
+export interface SearchHit {
+  /** The chat item's id, so the chat view can scroll to it. */
+  itemId: string
+  kind: 'user' | 'assistant'
+  /** A short excerpt around the first match, on one line. */
+  snippet: string
+}
+
+export interface SearchSessionResult {
+  sessionId: string
+  /** The session's title matched every term. */
+  titleMatch: boolean
+  /** The first few matching messages, in conversation order. */
+  hits: SearchHit[]
+  /** How many messages matched in all. */
+  total: number
+}
+
+export interface SearchResult {
+  query: string
+  /** Most recent session first. */
+  sessions: SearchSessionResult[]
+  /** More sessions matched than are listed. */
+  truncated: boolean
+}

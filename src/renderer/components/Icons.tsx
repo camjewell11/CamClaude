@@ -23,6 +23,22 @@ const svg = (d: React.ReactNode) =>
   }
 
 export const PlusIcon = svg(<path d="M12 5v14M5 12h14" />)
+export const SearchIcon = svg(
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </>,
+)
+export const GripIcon = svg(
+  <>
+    <circle cx="9" cy="6" r="1" fill="currentColor" />
+    <circle cx="15" cy="6" r="1" fill="currentColor" />
+    <circle cx="9" cy="12" r="1" fill="currentColor" />
+    <circle cx="15" cy="12" r="1" fill="currentColor" />
+    <circle cx="9" cy="18" r="1" fill="currentColor" />
+    <circle cx="15" cy="18" r="1" fill="currentColor" />
+  </>,
+)
 export const ChevronIcon = svg(<path d="m9 6 6 6-6 6" />)
 export const GearIcon = svg(
   <>
