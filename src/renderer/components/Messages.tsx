@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { toolNameSummary, type ToolItem } from '@shared/toolGroups'
 import type { ChatItem } from '@shared/types'
 import { useBackToClose } from '../touch'
-import { ChevronIcon, HandoffIcon, NoteIcon, ToolIcon } from './Icons'
+import { ChevronIcon, FileIcon, HandoffIcon, NoteIcon, ToolIcon } from './Icons'
 
 const mdComponents = {
   a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
@@ -52,6 +52,7 @@ export const Message = memo(function Message({ item }: { item: ChatItem }) {
       if (item.isHandoff) return <HandoffMessage text={item.text} />
       return (
         <div className="msg-user">
+          {item.files && <UserFiles files={item.files} />}
           {item.images && <UserImages images={item.images} />}
           {item.text}
         </div>
@@ -152,6 +153,20 @@ function ToolRow({ item }: { item: ToolItem }) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Names of files (not photos) sent with a message. */
+function UserFiles({ files }: { files: string[] }) {
+  return (
+    <div className="msg-files">
+      {files.map((name, i) => (
+        <span key={i} className="msg-file" title={name}>
+          <FileIcon size={14} />
+          <span>{name}</span>
+        </span>
+      ))}
     </div>
   )
 }

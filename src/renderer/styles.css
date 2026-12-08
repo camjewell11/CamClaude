@@ -1135,7 +1135,7 @@ code {
   border-color: var(--accent);
 }
 
-/* Photos attached in the composer, before sending. */
+/* Files attached in the composer, before sending. */
 .composer-images {
   display: flex;
   flex-wrap: wrap;
@@ -1155,6 +1155,27 @@ code {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.thumb.file {
+  width: auto;
+  max-width: 220px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 34px 0 10px;
+  color: var(--muted);
+}
+.thumb.file svg {
+  flex: none;
+}
+.thumb-name {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 .thumb.loading {
   animation: thumb-pulse 1s ease-in-out infinite alternate;
@@ -1179,6 +1200,35 @@ code {
   line-height: 1;
 }
 
+/* Files in a sent message: other files as chips, then photos. */
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.msg-files:not(:last-child) {
+  margin-bottom: 8px;
+}
+.msg-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--hover);
+  font-size: 13px;
+}
+.msg-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-file svg {
+  flex: none;
+}
 /* Photos in a sent message. */
 .msg-images {
   display: flex;
@@ -2142,6 +2192,10 @@ html.remote .project-head {
   .thumb {
     width: 72px;
     height: 72px;
+  }
+  .thumb.file {
+    width: auto;
+    max-width: 200px;
   }
   .thumb-remove {
     width: 26px;

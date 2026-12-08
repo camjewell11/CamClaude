@@ -36,6 +36,12 @@ running several sessions across projects without watching them all the time.
   computer it shows as faint text in the empty message box; press **Tab** to use it. On a phone it
   shows as a **Suggested** chip above the box; tap it to put it in the box, then edit or send it.
   Turn suggestions off with `"promptSuggestionEnabled": false` in `~/.claude/settings.json`.
+- **File attachments.** Attach any file with the paperclip button, a paste, or a drop, up to 10 per
+  message (30 MB each, about 40 MB together). Photos go to Claude as images, scaled down when large.
+  A PDF of up to 20 pages goes inline, so Claude reads it without a tool call. Every other file, and
+  longer PDFs, is saved under `uploads\<session id>\` in the app's data folder, and Claude gets the
+  path and opens it with its own tools (it can read that folder without asking). Saved files stay
+  until you delete them.
 - **Usage guards from quota-guard.** The app refuses a tool call that keeps returning the same
   result (the loop guard), and the sidebar shows your plan's 5-hour and weekly usage.
 - **Token use per project.** Each project in the sidebar shows its all-time cost. Select the usage

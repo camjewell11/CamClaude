@@ -6,7 +6,7 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 
 import {
   archiveSession as sdkArchiveSession,
@@ -26,7 +26,7 @@ import type {
   AskQuestion,
   ChatItem,
   ChatUpdate,
-  ImageAttachment,
+  Attachment,
   KnownFolder,
   PendingRequest,
   PendingResponse,
@@ -36,7 +36,7 @@ import type {
   SessionStatus,
   SessionView,
 } from '../shared/types.ts'
-import { ChatLog, toolSummary, userContent } from './chatlog.ts'
+import { ChatLog, checkAttachments, safeFileName, splitAttachments, toolSummary, userContent } from './chatlog.ts'
 import { claudeBinary } from './claudeBinary.ts'
 import { loadEnvFiles } from './envfiles.ts'
 import {
@@ -151,6 +151,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   private readonly store: Store
   private readonly handoffDir: string
+  /** Files sent with messages that Claude reads from disk: uploads/<session id>/<time>/<name>. */
+  private readonly uploadsDir: string
   private readonly log: (line: string) => void
   private readonly addons?: AddonStore
 
@@ -158,6 +160,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     super()
     this.store = store
     this.handoffDir = handoffDir
+    this.uploadsDir = join(dirname(handoffDir), 'uploads')
     this.log = log
     this.addons = addons
     for (const w of store.rateLimits) this.rateLimits.set(w.kind, w)
@@ -268,9 +271,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     projectId: string,
     prompt?: string,
     extra: Partial<Pick<SessionRecord, 'title' | 'predecessorId' | 'generation' | 'draft' | 'addons' | 'model' | 'effort'>> = {},
-    images: readonly ImageAttachment[] = [],
+    attachments: readonly Attachment[] = [],
   ): SessionRecord {
-    userContent(prompt ?? '', images) // reject a bad image before the session exists
+    checkAttachments(attachments) // reject a bad file before the session exists
     const project = this.store.project(projectId)
     if (!project) throw new Error('Unknown project')
     const now = Date.now()
@@ -280,7 +283,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     const rec: SessionRecord = {
       id: randomUUID(),
       projectId,
-      title: extra.title ?? (prompt?.trim() ? titleFrom(prompt) : images.length ? 'Photo' : 'New session'),
+      title: extra.title ?? (prompt?.trim() ? titleFrom(prompt) : attachmentTitle(attachments)),
       createdAt: now,
       lastActivity: now,
       status: 'idle',
@@ -299,15 +302,17 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.store.addSession(rec)
     this.chats.set(rec.id, new ChatLog())
     this.changed()
-    if (prompt?.trim() || images.length) void this.send(rec.id, prompt ?? '', images)
+    if (prompt?.trim() || attachments.length) void this.send(rec.id, prompt ?? '', attachments)
     return rec
   }
 
-  async send(id: string, text: string, images: readonly ImageAttachment[] = []): Promise<void> {
+  async send(id: string, text: string, attachments: readonly Attachment[] = []): Promise<void> {
     const rec = this.store.session(id)
     if (!rec) throw new Error('Unknown session')
-    if (!text.trim() && !images.length) return
-    const content = userContent(text, images)
+    if (!text.trim() && !attachments.length) return
+    checkAttachments(attachments)
+    const { inline, files } = splitAttachments(attachments)
+    const content = userContent(text, inline, await this.saveFiles(id, files))
 
     const patch: Partial<SessionRecord> = { lastActivity: Date.now(), unread: false, draft: undefined, error: undefined }
     if (rec.archived) Object.assign(patch, { archived: false, archivedReason: undefined })
@@ -331,6 +336,27 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       parent_tool_use_id: null,
       uuid: uuid as SDKUserMessage['uuid'],
     })
+  }
+
+  /** Saves files Claude reads with its own tools, and returns their paths. */
+  private async saveFiles(id: string, files: readonly Attachment[]): Promise<string[]> {
+    if (!files.length) return []
+    const dir = join(this.uploadsDir, id, new Date().toISOString().replace(/[:.]/g, '-'))
+    await mkdir(dir, { recursive: true })
+    const used = new Set<string>()
+    const paths: string[] = []
+    for (const f of files) {
+      const name = safeFileName(f.name)
+      const ext = extname(name)
+      let unique = name
+      for (let n = 2; used.has(unique.toLowerCase()); n++) unique = `${name.slice(0, name.length - ext.length)} (${n})${ext}`
+      used.add(unique.toLowerCase())
+      const path = join(dir, unique)
+      await writeFile(path, Buffer.from(f.data, 'base64'))
+      paths.push(path)
+    }
+    this.log(`[${id.slice(0, 8)}] saved ${paths.length} attached file(s) to ${dir}`)
+    return paths
   }
 
   async interrupt(id: string): Promise<void> {
@@ -534,8 +560,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       lastResultAt: 0,
     }
 
+    await mkdir(this.uploadsDir, { recursive: true }).catch(() => {})
     const options: Options = {
       cwd: project.folder,
+      // Attached files are saved here; Claude reads them without a permission prompt.
+      additionalDirectories: [this.uploadsDir],
       ...(rec.hasTranscript ? { resume: rec.id } : { sessionId: rec.id }),
       env: {
         ...process.env,
@@ -1095,6 +1124,13 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 }
 
 // ---- helpers -------------------------------------------------------------------------------
+
+/** A title for a session started with files and no text. */
+function attachmentTitle(atts: readonly Attachment[]): string {
+  if (!atts.length) return 'New session'
+  const named = atts.find(a => a.name)?.name
+  return named ? titleFrom(named) : 'Photo'
+}
 
 function titleFrom(text: string): string {
   const line = text.replace(/^\[CamClaude\][^\n]*\n?/, '').split(/\r?\n/).find(l => l.trim()) ?? text

@@ -4,7 +4,7 @@ import type {
   AppState,
   ChatItem,
   ChatUpdate,
-  ImageAttachment,
+  Attachment,
   KnownFolder,
   NewProjectInput,
   PendingResponse,
@@ -41,7 +41,7 @@ export interface CamApi {
   createSession(
     projectId: string,
     prompt?: string,
-    images?: ImageAttachment[],
+    attachments?: Attachment[],
     addons?: string[],
     model?: string,
     effort?: string,
@@ -50,7 +50,7 @@ export interface CamApi {
   setModel(sessionId: string, model: string): Promise<void>
   /** Switches the session's effort level; '' goes back to Claude Code's default. */
   setEffort(sessionId: string, effort: string): Promise<void>
-  send(sessionId: string, text: string, images?: ImageAttachment[]): Promise<void>
+  send(sessionId: string, text: string, attachments?: Attachment[]): Promise<void>
   interrupt(sessionId: string): Promise<void>
   respond(sessionId: string, requestId: string, response: PendingResponse): Promise<void>
   archive(sessionId: string): Promise<void>

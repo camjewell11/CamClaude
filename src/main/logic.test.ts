@@ -12,7 +12,7 @@ import {
   successorTitle,
   toolResultTexts,
 } from './guard.ts'
-import { ChatLog, userContent } from './chatlog.ts'
+import { ChatLog, checkAttachments, pdfPages, safeFileName, splitAttachments, userContent } from './chatlog.ts'
 import { groupToolRuns, toolNameSummary } from '../shared/toolGroups.ts'
 import { ADDONS, ADDON_SOURCES, addonById, cleanAddonIds } from '../shared/addons.ts'
 import { pluginDirName, pluginManifest, sourceDirName } from './addons.ts'
@@ -141,13 +141,63 @@ test('userContent puts images before the text and rejects bad ones', () => {
   const blocks = userContent('look', [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }])
   assert.ok(Array.isArray(blocks))
   assert.deepEqual(blocks.map(b => b.type), ['image', 'text'])
-  assert.throws(() => userContent('', [{ mediaType: 'image/heic' as 'image/png', data: 'AAAA' }]))
+  assert.throws(() => userContent('', [{ mediaType: 'image/heic', data: 'AAAA' }]))
   assert.throws(() => userContent('', [{ mediaType: 'image/png', data: 'not base64!' }]))
 
   const log = new ChatLog()
   log.apply('user', 'u1', { role: 'user', content: userContent('', [{ mediaType: 'image/jpeg', data: 'AAAA' }]) })
   const item = log.items[0]
   assert.ok(item?.kind === 'user' && item.images?.[0] === 'data:image/jpeg;base64,AAAA')
+})
+
+const b64 = (text: string) => Buffer.from(text, 'latin1').toString('base64')
+const fakePdf = (pages: number) => b64('%PDF-1.7\n' + '1 0 obj << /Type /Pages /Count 1 >>\n' + '<< /Type /Page >>\n'.repeat(pages))
+
+test('splitAttachments sends images and short PDFs inline and saves everything else', () => {
+  assert.equal(pdfPages(fakePdf(3)), 3)
+  assert.equal(pdfPages(b64('%PDF-1.7 compressed')), 0)
+  const img = { mediaType: 'image/png', data: 'iVBORw0KGgo=' }
+  const short = { mediaType: 'application/pdf', data: fakePdf(3), name: 'short.pdf' }
+  const long = { mediaType: 'application/pdf', data: fakePdf(21), name: 'long.pdf' }
+  const unknown = { mediaType: 'application/pdf', data: b64('%PDF-1.7 compressed'), name: 'packed.pdf' }
+  const docx = { mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: 'AAAA', name: 'a.docx' }
+  const { inline, files } = splitAttachments([img, short, long, unknown, docx])
+  assert.deepEqual(inline, [img, short])
+  assert.deepEqual(files, [long, unknown, docx])
+  // A file with an image type Claude can't take (HEIC from another client) is still a file when named.
+  checkAttachments([{ mediaType: 'image/heic', data: 'AAAA', name: 'IMG_1.heic' }])
+  assert.throws(() => checkAttachments(Array.from({ length: 11 }, () => docx)))
+})
+
+test('userContent sends a PDF as a document and saved files as notes that show as chips', () => {
+  const pdf = { mediaType: 'application/pdf', data: fakePdf(2), name: 'report.pdf' }
+  const content = userContent('summarize these', [pdf], ['C:\\data\\uploads\\s1\\t\\notes.docx'])
+  assert.ok(Array.isArray(content))
+  assert.deepEqual(content.map(b => b.type), ['document', 'text'])
+  assert.equal(content[0].title, 'report.pdf')
+  assert.equal(content[1].text, '[Attached file: C:\\data\\uploads\\s1\\t\\notes.docx]\n\nsummarize these')
+
+  const log = new ChatLog()
+  log.apply('user', 'u1', { role: 'user', content })
+  const item = log.items[0]
+  assert.ok(item?.kind === 'user')
+  assert.deepEqual(item.files, ['report.pdf', 'notes.docx'])
+  assert.equal(item.text, 'summarize these')
+
+  // Only saved files and no text: plain string content, still a chip and no text.
+  const only = userContent('', [], ['/tmp/a.zip'])
+  assert.equal(only, '[Attached file: /tmp/a.zip]')
+  log.apply('user', 'u2', { role: 'user', content: only })
+  const second = log.items[1]
+  assert.ok(second?.kind === 'user' && second.files?.[0] === 'a.zip' && second.text === '')
+})
+
+test('safeFileName keeps names Windows can save', () => {
+  assert.equal(safeFileName('a/b:c?.txt'), 'a_b_c_.txt')
+  assert.equal(safeFileName('..\\..\\evil.txt'), '.._.._evil.txt')
+  assert.equal(safeFileName('CON.txt'), 'file-CON.txt')
+  assert.equal(safeFileName('trailing. '), 'trailing')
+  assert.equal(safeFileName(undefined), 'file-attachment')
 })
 
 // quota-guard's notices, built from parts so that reading this file doesn't stop a CamClaude

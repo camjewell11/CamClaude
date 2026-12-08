@@ -1,5 +1,6 @@
 // End-to-end smoke test of SessionManager outside Electron, with real Claude calls (about six
-// small requests): one turn in a throwaway project (with a photo attached), a manual handoff, and a
+// small requests): one turn in a throwaway project (with a photo attached), a turn with a PDF and a
+// saved text file attached, a manual handoff, and a
 // check that the successor does not hand off again. The first session picks one add-on
 // (sql-specialist) and runs on Haiku, then switches to Sonnet before the handoff; the successor must
 // inherit both the add-on and Sonnet. Effort starts at low and switches to high with the model; the
@@ -73,6 +74,42 @@ const settledAfterQuickPrompts = store.session(first.id).status === 'idle'
 const merged = logs.some(l => l.includes('merged into earlier turns'))
 console.log(`--- idle after two quick prompts: ${settledAfterQuickPrompts} (second prompt merged: ${merged})`)
 
+// Files: a one-page PDF goes inline as a document; a text file is saved under uploads/ and Claude
+// reads it from there (any permission prompt is denied above, so a prompt fails this check).
+function tinyPdf(text: string): string {
+  const content = `BT /F1 24 Tf 20 40 Td (${text}) Tj ET`
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objs.forEach((o, i) => {
+    offsets.push(pdf.length)
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`
+  })
+  const xref = pdf.length
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map(n => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(pdf, 'latin1').toString('base64')
+}
+seen.push('FILES')
+await mgr.send(first.id, 'Reply with only two words: the code word printed in the attached PDF, then the code word inside the attached text file.', [
+  { mediaType: 'application/pdf', data: tinyPdf('PELICAN'), name: 'code.pdf' },
+  { mediaType: 'text/plain', data: Buffer.from('The code word is MARZIPAN.\n').toString('base64'), name: 'code.txt' },
+])
+const filesBy = Date.now() + 120_000
+await new Promise(r => setTimeout(r, 1000))
+while (store.session(first.id).status !== 'idle' && Date.now() < filesBy) await new Promise(r => setTimeout(r, 500))
+const afterFiles = await mgr.getChat(first.id)
+const fileItem = afterFiles.find((i: { kind: string; files?: string[] }) => i.kind === 'user' && i.files?.length)
+const lastReply = afterFiles.filter((i: { kind: string }) => i.kind === 'assistant').at(-1)?.text ?? ''
+const filesOk = JSON.stringify(fileItem?.files) === JSON.stringify(['code.pdf', 'code.txt']) && /pelican/i.test(lastReply) && /marzipan/i.test(lastReply)
+console.log(`--- files: chips ${JSON.stringify(fileItem?.files)}, reply ${JSON.stringify(lastReply.slice(0, 200))}`)
+
 // Switch the live process to another model; the handoff turn and the successor run on it.
 await mgr.setModel(first.id, 'sonnet')
 let effortSwitchError = ''
@@ -133,7 +170,9 @@ const verdict = !settledAfterQuickPrompts
       ? 'SMOKE FAIL: the handed-off session was not archived'
       : !sawImage
         ? 'SMOKE FAIL: the attached image did not reach Claude'
-        : !addonOk
+        : !filesOk
+          ? 'SMOKE FAIL: the attached PDF or saved file did not reach Claude'
+          : !addonOk
           ? 'SMOKE FAIL: the add-on did not load or was not inherited'
           : !modelOk
             ? 'SMOKE FAIL: the model was not applied, switched, or inherited'

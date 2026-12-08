@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { MAX_IMAGES, type ImageAttachment } from '@shared/types'
-import { isImageFile, prepareImage, type Attached } from '../images'
+import { MAX_ATTACHMENTS, MAX_TOTAL_BASE64, type Attachment } from '@shared/types'
+import { prepareAttachment, type Attached } from '../attachments'
 
 import { isTouch } from '../touch'
-import { ImageIcon, SendIcon, StopIcon } from './Icons'
+import { FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons'
 
 interface Props {
-  onSend: (text: string, images: ImageAttachment[]) => void | Promise<void>
+  onSend: (text: string, attachments: Attachment[]) => void | Promise<void>
   onStop?: () => void
   busy?: boolean
   disabled?: boolean
@@ -22,15 +22,15 @@ interface Props {
 /**
  * The message box: Enter sends, Shift+Enter adds a line. On a phone, Enter adds a line and only the
  * send button sends, and the box doesn't take focus by itself (that would open the keyboard).
- * Photos come from the image button, a paste, or a drop.
+ * Files (photos, PDFs, anything else) come from the paperclip button, a paste, or a drop.
  */
 export function Composer({ onSend, onStop, busy, disabled, placeholder, initial, autoFocus, footer, suggestion }: Props) {
   const [text, setText] = useState(initial ?? '')
   const ref = useRef<HTMLTextAreaElement>(null)
   const [touch] = useState(isTouch)
-  const [images, setImages] = useState<Attached[]>([])
+  const [attached, setAttached] = useState<Attached[]>([])
   const [preparing, setPreparing] = useState(0)
-  const [imageError, setImageError] = useState('')
+  const [attachError, setAttachError] = useState('')
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
 
@@ -50,34 +50,41 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
   }, [autoFocus, touch])
 
   const addFiles = async (files: Iterable<File>) => {
-    const list = [...files].filter(isImageFile)
+    const list = [...files]
     if (!list.length) return
-    setImageError('')
-    const room = MAX_IMAGES - images.length - preparing
-    if (list.length > room) setImageError(`You can attach up to ${MAX_IMAGES} images to one message.`)
+    setAttachError('')
+    const room = MAX_ATTACHMENTS - attached.length - preparing
+    if (list.length > room) setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files to one message.`)
     const take = list.slice(0, Math.max(0, room))
     setPreparing(n => n + take.length)
     for (const f of take) {
       try {
-        const img = await prepareImage(f)
-        setImages(xs => [...xs, img])
+        const att = await prepareAttachment(f)
+        setAttached(xs => {
+          const total = xs.reduce((sum, x) => sum + x.data.length, att.data.length)
+          if (total <= MAX_TOTAL_BASE64) return [...xs, att]
+          setAttachError(`${att.name || 'This file'} would make the message larger than 40 MB. Send it in another message.`)
+          if (att.url) URL.revokeObjectURL(att.url)
+          return xs
+        })
       } catch (err) {
-        setImageError(err instanceof Error ? err.message : String(err))
+        setAttachError(err instanceof Error ? err.message : String(err))
       } finally {
         setPreparing(n => n - 1)
       }
     }
   }
 
-  const removeImage = (i: number) => {
-    setImages(xs => {
-      URL.revokeObjectURL(xs[i].url)
+  const removeAttached = (i: number) => {
+    setAttached(xs => {
+      const url = xs[i].url
+      if (url) URL.revokeObjectURL(url)
       return xs.filter((_, n) => n !== i)
     })
   }
 
-  const canSend = (!!text.trim() || images.length > 0) && preparing === 0 && !disabled
-  const suggested = !disabled && !text && images.length === 0 ? suggestion : undefined
+  const canSend = (!!text.trim() || attached.length > 0) && preparing === 0 && !disabled
+  const suggested = !disabled && !text && attached.length === 0 ? suggestion : undefined
 
   /** Puts the suggestion in the box to edit. Focus happens inside the tap or key press, so iOS opens its keyboard once. */
   const acceptSuggestion = () => {
@@ -90,21 +97,21 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
   /** On touch screens a tap on the chip sends the suggestion as is, without the keyboard. */
   const sendSuggestion = async () => {
     if (!suggested) return
-    for (const img of images) URL.revokeObjectURL(img.url)
+    for (const img of attached) if (img.url) URL.revokeObjectURL(img.url)
     setText('')
-    setImages([])
-    setImageError('')
+    setAttached([])
+    setAttachError('')
     await onSend(suggested, [])
   }
 
   const submit = async () => {
     if (!canSend) return
     const t = text.trim()
-    const sent = images.map(({ mediaType, data }) => ({ mediaType, data }))
-    for (const img of images) URL.revokeObjectURL(img.url)
+    const sent = attached.map(({ mediaType, data, name }) => ({ mediaType, data, ...(name ? { name } : {}) }))
+    for (const img of attached) if (img.url) URL.revokeObjectURL(img.url)
     setText('')
-    setImages([])
-    setImageError('')
+    setAttached([])
+    setAttachError('')
     await onSend(t, sent)
   }
 
@@ -124,22 +131,34 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         void addFiles(e.dataTransfer.files)
       }}
     >
-      {(images.length > 0 || preparing > 0) && (
+      {(attached.length > 0 || preparing > 0) && (
         <div className="composer-images">
-          {images.map((img, i) => (
-            <div className="thumb" key={img.url}>
-              <img src={img.url} alt={`Attached image ${i + 1}`} />
-              <button className="thumb-remove" onClick={() => removeImage(i)} title="Remove" aria-label={`Remove image ${i + 1}`}>
+          {attached.map((img, i) => (
+            <div className={img.url ? 'thumb' : 'thumb file'} key={img.key} title={img.name}>
+              {img.url ? (
+                <img src={img.url} alt={`Attached image ${i + 1}`} />
+              ) : (
+                <>
+                  <FileIcon size={20} />
+                  <span className="thumb-name">{img.name}</span>
+                </>
+              )}
+              <button
+                className="thumb-remove"
+                onClick={() => removeAttached(i)}
+                title="Remove"
+                aria-label={`Remove ${img.name ?? `image ${i + 1}`}`}
+              >
                 ×
               </button>
             </div>
           ))}
           {Array.from({ length: preparing }, (_, i) => (
-            <div className="thumb loading" key={`p${i}`} aria-label="Preparing image" />
+            <div className="thumb loading" key={`p${i}`} aria-label="Preparing file" />
           ))}
         </div>
       )}
-      {imageError && <div className="error-line inline">{imageError}</div>}
+      {attachError && <div className="error-line inline">{attachError}</div>}
       {suggested && touch && (
         <div className="suggestion-row">
           <button
@@ -165,7 +184,7 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         enterKeyHint={touch ? 'enter' : 'send'}
         onChange={e => setText(e.target.value)}
         onPaste={e => {
-          const files = [...e.clipboardData.files].filter(isImageFile)
+          const files = [...e.clipboardData.files]
           if (!files.length) return
           e.preventDefault()
           void addFiles(files)
@@ -187,12 +206,11 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         <input
           ref={picker}
           type="file"
-          accept="image/*,.heic,.heif"
           multiple
           hidden
           onChange={e => {
             const files = e.target.files ? [...e.target.files] : []
-            e.target.value = '' // so picking the same photo again still fires
+            e.target.value = '' // so picking the same file again still fires
             void addFiles(files)
           }}
         />
@@ -200,10 +218,10 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
           className="round-button attach"
           onClick={() => picker.current?.click()}
           disabled={disabled}
-          title="Add photos"
-          aria-label="Add photos"
+          title="Attach files"
+          aria-label="Attach files"
         >
-          <ImageIcon size={18} />
+          <PaperclipIcon size={18} />
         </button>
         <div className="composer-footer">
           {footer}

@@ -119,19 +119,40 @@ export interface RateWindow {
   status?: string
 }
 
-/** A photo or screenshot sent with a message: base64 data without the `data:` prefix. */
-export interface ImageAttachment {
-  mediaType: ImageMediaType
+/**
+ * A file sent with a message: base64 data without the `data:` prefix. Images go to Claude as
+ * images; a short PDF goes inline as a document; anything else is saved on the host PC and Claude
+ * gets its path (see `splitAttachments` in src/main/chatlog.ts).
+ */
+export interface Attachment {
+  /** An `ImageMediaType` for images; otherwise the file's MIME type, or application/octet-stream. */
+  mediaType: string
   data: string
+  /** The file name, for files that aren't images. */
+  name?: string
 }
 export type ImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'
-export const IMAGE_MEDIA_TYPES: readonly ImageMediaType[] = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+export const IMAGE_MEDIA_TYPES: readonly string[] = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+export const isImageMediaType = (t: unknown): t is ImageMediaType => typeof t === 'string' && IMAGE_MEDIA_TYPES.includes(t)
 /** Claude accepts up to 5 MB per image; this counts the base64 text, to be safe. */
 export const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
-export const MAX_IMAGES = 10
+/** About 30 MB per file. */
+export const MAX_FILE_BASE64 = 40 * 1024 * 1024
+/** All attachments of one message together; stays under the phone WebSocket's 64 MB message limit. */
+export const MAX_TOTAL_BASE64 = 56 * 1024 * 1024
+export const MAX_ATTACHMENTS = 10
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; isHandoff?: boolean; /** data: URLs */ images?: string[] }
+  | {
+      kind: 'user'
+      id: string
+      text: string
+      isHandoff?: boolean
+      /** data: URLs */
+      images?: string[]
+      /** Names of other attached files. */
+      files?: string[]
+    }
   | { kind: 'assistant'; id: string; text: string }
   | {
       kind: 'tool'

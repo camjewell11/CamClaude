@@ -1,4 +1,6 @@
-// Photos and screenshots you attach to a message, made ready for Claude in the browser.
+// Files you attach to a message, made ready for Claude in the browser. Other files go as they
+// are (the host decides whether Claude gets them inline or as a saved file); photos and
+// screenshots are converted as described below.
 //
 // Large photos are scaled down to 1568 px on the long side, the most Claude uses without scaling
 // them down itself. That keeps a 12-megapixel phone photo to a few hundred KB, which is quicker
@@ -9,7 +11,7 @@
 // through the heic-to WebAssembly decoder. GIFs are always redrawn as a still
 // PNG, so an animated or oddly encoded GIF can't be rejected later.
 
-import { MAX_IMAGE_BASE64, type ImageAttachment, type ImageMediaType } from '@shared/types'
+import { MAX_FILE_BASE64, MAX_IMAGE_BASE64, type Attachment, type ImageMediaType } from '@shared/types'
 
 const MAX_SIDE = 1568
 /** Files at most this size (and MAX_SIDE) go as they are, so screenshots stay sharp PNGs. */
@@ -18,14 +20,43 @@ const PASS_THROUGH_BYTES = 2 * 1024 * 1024
 /** File extensions treated as images even when the browser gives no MIME type (iOS sometimes doesn't). */
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i
 
-export interface Attached extends ImageAttachment {
-  /** For the thumbnail. */
-  url: string
+export interface Attached extends Attachment {
+  /** For the thumbnail; only images have one. */
+  url?: string
+  /** A React key. */
+  key: string
 }
 
-/** Whether a picked, pasted, or dropped file looks like an image worth trying. */
-export function isImageFile(f: File): boolean {
-  return f.type.startsWith('image/') || IMAGE_EXT.test(f.name) || (!f.type && !!f.size)
+let nextKey = 0
+
+/** Whether a picked, pasted, or dropped file is an image, by its type or name. */
+function isImageFile(f: File): boolean {
+  return f.type.startsWith('image/') || IMAGE_EXT.test(f.name)
+}
+
+/** Turns any picked, pasted, or dropped file into an attachment. */
+export async function prepareAttachment(file: File): Promise<Attached> {
+  if (isImageFile(file)) return prepareImage(file)
+  if (!file.type && !file.name.includes('.')) {
+    // iOS sometimes gives a photo no type or extension: try it as an image first.
+    try {
+      return await prepareImage(file)
+    } catch {
+      // Not an image after all.
+    }
+  }
+  return prepareFile(file)
+}
+
+/** A file that isn't an image, sent as it is. */
+async function prepareFile(file: File): Promise<Attached> {
+  const name = file.name || 'file'
+  if (!file.size) throw new Error(`${name} is empty.`)
+  if (file.size > (MAX_FILE_BASE64 / 4) * 3) throw new Error(`${name} is larger than 30 MB.`)
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+  const pdf = String.fromCharCode(...head) === '%PDF-'
+  const data = await readBase64(file)
+  return { mediaType: pdf ? 'application/pdf' : file.type || 'application/octet-stream', data, name, key: `f${nextKey++}` }
 }
 
 function describe(file: File): string {
@@ -48,7 +79,7 @@ function readBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1))
-    r.onerror = () => reject(new Error('The image could not be read.'))
+    r.onerror = () => reject(new Error('The file could not be read.'))
     r.readAsDataURL(blob)
   })
 }
@@ -118,8 +149,8 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Prom
   )
 }
 
-/** Turns a picked, pasted, or dropped file into an image Claude accepts. */
-export async function prepareImage(file: File): Promise<Attached> {
+/** Turns a picked, pasted, or dropped image into one Claude accepts. */
+async function prepareImage(file: File): Promise<Attached> {
   const real = await sniff(file)
   const pic = await decode(file)
   let blob: Blob = file
@@ -157,5 +188,6 @@ export async function prepareImage(file: File): Promise<Attached> {
 
   const data = await readBase64(blob)
   if (data.length > MAX_IMAGE_BASE64) throw new Error(`${describe(file)} is larger than 5 MB, even after scaling.`)
-  return { mediaType: mediaType!, data, url: URL.createObjectURL(blob) }
+  const url = URL.createObjectURL(blob)
+  return { mediaType: mediaType!, data, url, key: url }
 }

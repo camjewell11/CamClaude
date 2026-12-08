@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { EffortLevel } from '@shared/effort'
 import type { ModelChoice } from '@shared/models'
 import { groupToolRuns } from '@shared/toolGroups'
-import type { ChatItem, ImageAttachment, Project, SessionView, Settings } from '@shared/types'
+import type { ChatItem, Attachment, Project, SessionView, Settings } from '@shared/types'
 import type { View } from '../App'
 import { cam, errorText, indicator, INDICATOR_LABEL, kTokens, sizeTone } from '../util'
 import { addonLabels } from './AddonsDialog'
@@ -53,11 +53,11 @@ export function ChatView({ session, project, settings, models, items, allSession
   const tone = sizeTone(tokens, settings)
   const pct = Math.min(100, (tokens / settings.handoffTokens) * 100)
 
-  const send = async (text: string, images: ImageAttachment[]) => {
+  const send = async (text: string, attachments: Attachment[]) => {
     setError('')
     pinned.current = true
     try {
-      await cam().send(session.id, text, images)
+      await cam().send(session.id, text, attachments)
     } catch (err) {
       setError(errorText(err))
     }

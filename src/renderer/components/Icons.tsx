@@ -37,11 +37,13 @@ export const ArchiveIcon = svg(
   </>,
 )
 export const FolderIcon = svg(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />)
-export const ImageIcon = svg(
+export const PaperclipIcon = svg(
+  <path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" />,
+)
+export const FileIcon = svg(
   <>
-    <rect x="3" y="4" width="18" height="16" rx="2.5" />
-    <circle cx="9" cy="9.5" r="1.6" />
-    <path d="m21 16-4.6-4.6a1.5 1.5 0 0 0-2.1 0L6 19.8" />
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+    <path d="M14 3v5h5" />
   </>,
 )
 export const SendIcon = svg(<path d="M12 19V5M5 12l7-7 7 7" />)
