@@ -35,6 +35,8 @@ import {
   weekStartDay,
 } from './usage.ts'
 import { clearClientLink, parseConnectLink, readClientLink, saveClientLink } from './clientLink.ts'
+import { deckSummary, parseDeckCommand } from './deck.ts'
+import { DEFAULT_SETTINGS, type AppState, type SessionView } from '../shared/types.ts'
 
 test('parseEnv handles comments, export, quotes and multi-line values', () => {
   const env = parseEnv(
@@ -598,4 +600,91 @@ test('a project handoff limit replaces the app setting and keeps the hard stop g
 test('cleanHandoffTokens keeps positive numbers only', () => {
   assert.equal(cleanHandoffTokens(250_000), 250_000)
   for (const x of [0, -5, NaN, Infinity, '250000', undefined, null]) assert.equal(cleanHandoffTokens(x), undefined)
+})
+
+test('deckSummary keeps live sessions, names their project, and reads the first prompt', () => {
+  const base = {
+    projectId: 'p1',
+    createdAt: 0,
+    lastActivity: 5,
+    unread: false,
+    hasTranscript: true,
+    archived: false,
+    lastRequestTokens: 0,
+    peakRequestTokens: 0,
+    generation: 1,
+    isLive: true,
+    pending: [],
+  }
+  const state: AppState = {
+    projects: [
+      {
+        id: 'p1',
+        name: 'Deck',
+        folder: 'C:/x',
+        envFiles: [],
+        guidance: '',
+        permissionMode: 'default',
+        model: '',
+        createdAt: 0,
+        collapsed: false,
+      },
+    ],
+    sessions: [
+      {
+        ...base,
+        id: 'a',
+        title: 'Asks',
+        status: 'needs-input',
+        pending: [{ kind: 'permission', requestId: 'r1', toolName: 'Bash', title: 'Run npm test', detail: '', canAlwaysAllow: true }],
+      },
+      {
+        ...base,
+        id: 'q',
+        title: 'Question',
+        status: 'needs-input',
+        pending: [{ kind: 'question', requestId: 'r2', questions: [{ question: 'Which?', header: '', multiSelect: false, options: [] }] }],
+      },
+      { ...base, id: 'old', title: 'Old', status: 'idle', archived: true },
+    ] as SessionView[],
+    settings: DEFAULT_SETTINGS,
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 42, resetsAt: 99 },
+      { kind: 'seven_day', percentUsed: 10 },
+    ],
+    models: [],
+    usage: {
+      projects: {},
+      sessions: {},
+      all: { total: emptyTotals(), week: { ...emptyTotals(), costUsd: 12.5 } },
+      weekStart: '2026-12-10',
+      scanning: false,
+    },
+  }
+  const d = deckSummary(state)
+  assert.deepEqual(
+    d.sessions.map(s => s.id),
+    ['a', 'q'],
+  )
+  assert.equal(d.sessions[0].project, 'Deck')
+  assert.deepEqual(d.sessions[0].pending, { requestId: 'r1', kind: 'permission', toolName: 'Bash', title: 'Run npm test' })
+  assert.deepEqual(d.sessions[1].pending, { requestId: 'r2', kind: 'question', toolName: '', title: 'Which?' })
+  assert.equal(d.fiveHour, 42)
+  assert.equal(d.fiveHourResetsAt, 99)
+  assert.equal(d.weekly, 10)
+  assert.equal(d.weekCostUsd, 12.5)
+})
+
+test('parseDeckCommand accepts only well-formed show and respond messages', () => {
+  assert.deepEqual(parseDeckCommand('{"op":"show","sessionId":"a"}'), { op: 'show', sessionId: 'a' })
+  assert.deepEqual(parseDeckCommand('{"op":"respond","sessionId":"a","requestId":"r","decision":"deny"}'), {
+    op: 'respond',
+    sessionId: 'a',
+    requestId: 'r',
+    decision: 'deny',
+  })
+  assert.equal(parseDeckCommand('{"op":"respond","sessionId":"a","requestId":"r","decision":"always"}'), null)
+  assert.equal(parseDeckCommand('{"op":"remove","sessionId":"a"}'), null)
+  assert.equal(parseDeckCommand('not json'), null)
+  assert.equal(parseDeckCommand('null'), null)
 })

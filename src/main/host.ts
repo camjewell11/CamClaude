@@ -11,6 +11,7 @@ import { cleanHandoffTokens } from '../shared/limits.ts'
 import type { AppState, NewProjectInput, PendingResponse, Project, Settings } from '../shared/types.ts'
 import { AddonStore } from './addons.ts'
 import { parseConnectLink, saveClientLink } from './clientLink.ts'
+import { DeckServer, deckSummary } from './deck.ts'
 import { lanAddresses, newToken, RemoteServer, tailscaleAddresses } from './remote.ts'
 import { screenshotAndQuit } from './screenshot.ts'
 import { SessionManager } from './sessions.ts'
@@ -190,11 +191,33 @@ const remote = new RemoteServer({
   log,
 })
 
-/** Sends an event to the desktop window and every connected phone. */
+/** Sends an event to the desktop window and every connected phone (and state to the deck). */
 function send(event: 'state' | 'chat' | 'handoff' | 'select', payload: unknown): void {
   win?.webContents.send(`cam:${event}`, payload)
   remote.broadcast(event, payload)
+  if (event === 'state') deck.push()
 }
+
+// ---- stream deck ------------------------------------------------------------------------------
+
+const deck = new DeckServer({
+  file: join(userData, 'deck.json'),
+  summary: () => deckSummary(state()),
+  run: async cmd => {
+    if (cmd.op === 'show') {
+      showWindow()
+      win?.webContents.send('cam:select', cmd.sessionId)
+      return
+    }
+    // Only permission prompts: a question needs its answers picked in the app.
+    const view = sessions.views().find(s => s.id === cmd.sessionId)
+    const req = view?.pending.find(p => p.requestId === cmd.requestId)
+    if (req?.kind !== 'permission') return
+    log(`deck: ${cmd.decision} ${req.toolName} in ${cmd.sessionId}`)
+    sessions.respond(cmd.sessionId, cmd.requestId, { kind: 'permission', decision: cmd.decision })
+  },
+  log,
+})
 
 async function applyRemote(): Promise<void> {
   if (store.settings.remoteEnabled && !store.settings.remoteToken) store.updateSettings({ remoteToken: newToken() })
@@ -430,6 +453,7 @@ app.whenReady().then(() => {
   sessions.startJanitor()
   void defaultProjectsRoot()
   void applyRemote()
+  deck.start().catch(err => log(`deck: could not start: ${String(err)}`))
   setTimeout(() => void startUsage(), 2000) // after the window is up
   log(`started; data in ${userData}; ${basename(process.execPath)}`)
 })
@@ -438,6 +462,7 @@ app.on('before-quit', () => {
   quitting = true
   sessions.stopAll()
   void remote.stop()
+  deck.stop()
   store.flush()
   usage.flush()
 })
