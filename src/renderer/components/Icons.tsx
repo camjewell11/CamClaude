@@ -80,3 +80,9 @@ export const SidebarIcon = svg(
     <path d="M9 4v16" />
   </>,
 )
+export const PinIcon = svg(
+  <>
+    <path d="M12 17v5" />
+    <path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z" />
+  </>,
+)

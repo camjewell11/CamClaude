@@ -330,6 +330,7 @@ const handlers: Handlers = {
   archive: async id => sessions.archive(id, 'manual'),
   unarchive: async id => sessions.unarchive(id),
   rename: async (id, title) => sessions.rename(id, title),
+  setKeepActive: async (id, keep) => sessions.setKeepActive(id, keep === true),
   remove: async id => sessions.remove(id),
   handoffNow: async id => sessions.handoffNow(id),
   stopProcess: async id => sessions.stop(id),

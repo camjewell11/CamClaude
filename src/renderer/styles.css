@@ -395,6 +395,12 @@ code {
   color: var(--faint);
 }
 
+.row-kept {
+  color: var(--faint);
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
 /* status dots */
 .dot {
   flex: none;

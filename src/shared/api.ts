@@ -61,6 +61,8 @@ export interface CamApi {
   archive(sessionId: string): Promise<void>
   unarchive(sessionId: string): Promise<void>
   rename(sessionId: string, title: string): Promise<void>
+  /** Keeps the session out of inactivity archiving (true) or lets it archive again (false). */
+  setKeepActive(sessionId: string, keep: boolean): Promise<void>
   remove(sessionId: string): Promise<void>
   handoffNow(sessionId: string): Promise<void>
   stopProcess(sessionId: string): Promise<void>
@@ -120,6 +122,7 @@ export const INVOKE_CHANNELS = [
   'archive',
   'unarchive',
   'rename',
+  'setKeepActive',
   'remove',
   'handoffNow',
   'stopProcess',

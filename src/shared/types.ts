@@ -45,6 +45,8 @@ export interface SessionRecord {
   hasTranscript: boolean
   archived: boolean
   archivedReason?: ArchiveReason
+  /** Never archive this session for inactivity. Successors inherit it. */
+  keepActive?: boolean
   predecessorId?: string
   successorId?: string
   /** Tokens the latest main-thread request re-sent (input + cache read + cache write). */

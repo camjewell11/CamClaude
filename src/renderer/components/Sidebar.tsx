@@ -4,7 +4,7 @@ import { movedIds } from '@shared/order'
 import type { AppState, Project, RateWindow, SessionView, UsageRow } from '@shared/types'
 import type { View } from '../App'
 import { ago, cam, clock, indicator, INDICATOR_LABEL, money, type Indicator } from '../util'
-import { ArchiveIcon, ChevronIcon, GearIcon, GripIcon, MoreIcon, PlusIcon, SearchIcon } from './Icons'
+import { ArchiveIcon, ChevronIcon, GearIcon, GripIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons'
 import { Menu, type MenuItem } from './Menu'
 import { useLongPress } from '../touch'
 
@@ -311,6 +311,7 @@ function SessionRow({ s, selected, now, onSelect }: { s: SessionView; selected: 
     : [
         { label: 'Rename', onClick: () => setRenaming(true) },
         { label: 'Hand off now', onClick: () => void cam().handoffNow(s.id) },
+        { label: "Don't auto-archive", checked: !!s.keepActive, onClick: () => void cam().setKeepActive(s.id, !s.keepActive) },
         { label: 'Archive', onClick: () => void cam().archive(s.id) },
         { label: 'Remove from CamClaude', danger: true, onClick: () => void cam().remove(s.id) },
       ]
@@ -323,7 +324,7 @@ function SessionRow({ s, selected, now, onSelect }: { s: SessionView; selected: 
         onClick={onSelect}
         onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onSelect()}
         {...rowPress}
-        title={`${s.title}\n${INDICATOR_LABEL[ind]}${s.archived ? ` · archived (${s.archivedReason ?? 'manual'})` : ''}`}
+        title={`${s.title}\n${INDICATOR_LABEL[ind]}${s.archived ? ` · archived (${s.archivedReason ?? 'manual'})` : s.keepActive ? " · won't auto-archive" : ''}`}
       >
         {s.archived ? <ArchiveIcon size={12} className="row-archived" /> : <StatusDot value={ind} />}
         {renaming ? (
@@ -352,6 +353,7 @@ function SessionRow({ s, selected, now, onSelect }: { s: SessionView; selected: 
           </span>
         )}
         <span className="session-meta">
+          {s.keepActive && !s.archived && <PinIcon size={11} className="row-kept" />}
           {ind === 'needs-input' ? <span className="badge-attn">!</span> : ago(s.lastActivity, now)}
         </span>
       </div>

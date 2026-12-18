@@ -323,7 +323,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   createSession(
     projectId: string,
     prompt?: string,
-    extra: Partial<Pick<SessionRecord, 'title' | 'predecessorId' | 'generation' | 'draft' | 'addons' | 'model' | 'effort'>> = {},
+    extra: Partial<Pick<SessionRecord, 'title' | 'predecessorId' | 'generation' | 'draft' | 'addons' | 'model' | 'effort' | 'keepActive'>> = {},
     attachments: readonly Attachment[] = [],
   ): SessionRecord {
     checkAttachments(attachments) // reject a bad file before the session exists
@@ -351,6 +351,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       ...(addons.length ? { addons } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(extra.keepActive ? { keepActive: true } : {}),
     }
     this.store.addSession(rec)
     this.chats.set(rec.id, new ChatLog())
@@ -535,6 +536,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private noteModel(id: string, model: unknown): void {
     if (typeof model !== 'string' || !model || model.startsWith('<')) return // '<synthetic>' replies
     if (this.store.session(id)?.activeModel !== model) this.patch(id, { activeModel: model })
+  }
+
+  /** Turns inactivity archiving off (keep = true) or back on for one session. */
+  setKeepActive(id: string, keep: boolean): void {
+    if (!this.store.session(id)) throw new Error('Unknown session')
+    this.patch(id, { keepActive: keep || undefined })
   }
 
   rename(id: string, title: string): void {
@@ -971,6 +978,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       addons: rec.addons,
       model: rec.model,
       effort: rec.effort,
+      keepActive: rec.keepActive,
       draft: auto ? undefined : prompt,
     })
     this.notice(id, `Handed off to “${successor.title}”. This session is archived.`)
@@ -1109,7 +1117,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       if (archiveAfterHours > 0) {
         for (const rec of this.store.sessions) {
-          if (rec.archived || this.live.has(rec.id) || rec.status === 'needs-input') continue
+          if (rec.archived || rec.keepActive || this.live.has(rec.id) || rec.status === 'needs-input') continue
           if (now - rec.lastActivity > archiveAfterHours * 3_600_000) this.archive(rec.id, 'inactive')
         }
       }
