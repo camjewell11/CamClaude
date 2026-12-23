@@ -20,6 +20,7 @@ import { ADDONS, ADDON_SOURCES, addonById, cleanAddonIds } from '../shared/addon
 import { pluginDirName, pluginManifest, sourceDirName } from './addons.ts'
 import { cleanModelChoices, modelLabel } from '../shared/models.ts'
 import { cleanEffort, effortLabel, effortLevelsFor, sessionEffort } from '../shared/effort.ts'
+import { cleanHandoffTokens, limitsFor } from '../shared/limits.ts'
 import { effectivePermissionMode, permissionModeChoices } from '../shared/permissions.ts'
 import {
   addEntry,
@@ -584,4 +585,17 @@ test('movedIds moves one id and clamps the index', () => {
   assert.deepEqual(movedIds(['a', 'b', 'c'], 'c', 0), ['c', 'a', 'b'])
   assert.deepEqual(movedIds(['a', 'b', 'c'], 'b', 99), ['a', 'c', 'b'])
   assert.deepEqual(movedIds(['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c'])
+})
+
+test('a project handoff limit replaces the app setting and keeps the hard stop gap', () => {
+  const settings = { handoffTokens: 150_000, hardStopTokens: 190_000 }
+  assert.deepEqual(limitsFor({}, settings), { handoff: 150_000, hardStop: 190_000 })
+  assert.deepEqual(limitsFor(undefined, settings), { handoff: 150_000, hardStop: 190_000 })
+  assert.deepEqual(limitsFor({ handoffTokens: 250_000 }, settings), { handoff: 250_000, hardStop: 290_000 })
+  assert.deepEqual(limitsFor({ handoffTokens: 100_000 }, { handoffTokens: 150_000, hardStopTokens: 100_000 }), { handoff: 100_000, hardStop: 100_000 })
+})
+
+test('cleanHandoffTokens keeps positive numbers only', () => {
+  assert.equal(cleanHandoffTokens(250_000), 250_000)
+  for (const x of [0, -5, NaN, Infinity, '250000', undefined, null]) assert.equal(cleanHandoffTokens(x), undefined)
 })

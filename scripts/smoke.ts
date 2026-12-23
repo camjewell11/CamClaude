@@ -96,6 +96,8 @@ function tinyPdf(text: string): string {
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
   return Buffer.from(pdf, 'latin1').toString('base64')
 }
+// A changed project limit restarts the idle process, which must resume the conversation.
+store.updateProject(project.id, { handoffTokens: 2000 })
 seen.push('FILES')
 await mgr.send(first.id, 'Reply with only two words: the code word printed in the attached PDF, then the code word inside the attached text file.', [
   { mediaType: 'application/pdf', data: tinyPdf('PELICAN'), name: 'code.pdf' },
@@ -158,6 +160,8 @@ const modelOk = /haiku/i.test(firstModel) && /sonnet/i.test(handoffModel) && suc
 console.log(`--- model: first turn ${firstModel}, handoff turn ${handoffModel}, successor asked ${succRec?.model} and ran ${succModel}`)
 const effortOk = !effortSwitchError && store.session(first.id).effort === 'high' && succRec?.effort === 'high'
 console.log(`--- effort: switch error ${effortSwitchError || 'none'}, first ${store.session(first.id).effort}, successor ${succRec?.effort}`)
+const limitOk = logs.some(l => l.includes('restarting for a handoff limit of 2k'))
+console.log(`--- project handoff limit: process restarted ${limitOk}`)
 const piledUp =!(firstRec.archived && firstRec.archivedReason === 'handoff' && firstRec.successorId) || visible !== 1
 console.log(`--- visible sessions after handoff: ${visible}, first archived: ${firstRec.archived} (${firstRec.archivedReason})`)
 const verdict = !settledAfterQuickPrompts
@@ -178,6 +182,8 @@ const verdict = !settledAfterQuickPrompts
             ? 'SMOKE FAIL: the model was not applied, switched, or inherited'
             : !effortOk
               ? 'SMOKE FAIL: the effort level was not switched or inherited'
-              : 'SMOKE OK'
+              : !limitOk
+                ? 'SMOKE FAIL: a new project handoff limit did not restart the process'
+                : 'SMOKE OK'
 console.log(verdict)
 process.exit(verdict === 'SMOKE OK' ? 0 : 1)

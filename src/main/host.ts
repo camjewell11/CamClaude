@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { CamApi, FolderInfo, InvokeChannel } from '../shared/api.ts'
 import { cleanEffort } from '../shared/effort.ts'
+import { cleanHandoffTokens } from '../shared/limits.ts'
 import type { AppState, NewProjectInput, PendingResponse, Project, Settings } from '../shared/types.ts'
 import { AddonStore } from './addons.ts'
 import { parseConnectLink, saveClientLink } from './clientLink.ts'
@@ -284,8 +285,12 @@ const handlers: Handlers = {
   createProject,
   updateProject: async (id, patch) => {
     const before = store.project(id)?.effort
-    const { effort, ...rest } = patch
-    store.updateProject(id, 'effort' in patch ? { ...rest, effort: cleanEffort(effort) } : rest)
+    const { effort, handoffTokens, ...rest } = patch
+    store.updateProject(id, {
+      ...rest,
+      ...('effort' in patch ? { effort: cleanEffort(effort) } : {}),
+      ...('handoffTokens' in patch ? { handoffTokens: cleanHandoffTokens(handoffTokens) } : {}),
+    })
     if (store.project(id)?.effort !== before) await sessions.projectEffortChanged(id)
     send('state', state())
   },

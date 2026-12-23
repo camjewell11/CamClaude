@@ -29,6 +29,7 @@ export interface CamApi {
 
   createProject(input: NewProjectInput): Promise<Project>
   /** effort: '' goes back to Claude Code's default (undefined would vanish over the WebSocket). */
+  /** effort: '' goes back to Claude Code's default. handoffTokens: 0 goes back to the app's setting. */
   updateProject(id: string, patch: Partial<Omit<Project, 'effort'>> & { effort?: EffortLevel | '' }): Promise<void>
   removeProject(id: string): Promise<void>
   /** Sets the sidebar order of projects: every project id, first to last. */

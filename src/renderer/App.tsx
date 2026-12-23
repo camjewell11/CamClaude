@@ -225,6 +225,7 @@ export function App() {
         <ProjectDialog
           project={state.projects.find(p => p.id === dialog.id)!}
           allowBypass={state.settings.allowBypassPermissions}
+          defaultHandoff={state.settings.handoffTokens}
           onClose={() => setDialog(null)}
         />
       )}

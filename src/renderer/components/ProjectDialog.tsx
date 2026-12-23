@@ -3,17 +3,20 @@ import { useState } from 'react'
 import { EFFORT_LEVELS, cleanEffort, type EffortLevel } from '@shared/effort'
 import { permissionModeChoices } from '@shared/permissions'
 import type { PermissionModeSetting, Project } from '@shared/types'
-import { cam, errorText } from '../util'
+import { cam, errorText, kTokens } from '../util'
 import { Field, Modal, splitList } from './Modal'
 
-/** Edits a project's name, secrets, guidance, permissions, model, and effort. */
+/** Edits a project's name, secrets, guidance, permissions, model, effort, and handoff limit. */
 export function ProjectDialog({
   project,
   allowBypass,
+  defaultHandoff,
   onClose,
 }: {
   project: Project
   allowBypass: boolean
+  /** The app's handoff limit, in tokens; applies while the field is blank. */
+  defaultHandoff: number
   onClose: () => void
 }) {
   const [name, setName] = useState(project.name)
@@ -22,6 +25,7 @@ export function ProjectDialog({
   const [permissionMode, setPermissionMode] = useState<PermissionModeSetting>(project.permissionMode)
   const [model, setModel] = useState(project.model)
   const [effort, setEffort] = useState<EffortLevel | undefined>(project.effort)
+  const [handoffK, setHandoffK] = useState(project.handoffTokens ? String(project.handoffTokens / 1000) : '')
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [error, setError] = useState('')
 
@@ -34,6 +38,7 @@ export function ProjectDialog({
         permissionMode,
         model: model.trim(),
         effort: effort ?? '',
+        handoffTokens: Math.max(0, Number(handoffK) || 0) * 1000,
       })
       onClose()
     } catch (err) {
@@ -116,6 +121,19 @@ export function ProjectDialog({
             </option>
           ))}
         </select>
+      </Field>
+      <Field
+        label="Hand off at (k tokens)"
+        hint="Sessions in this project hand off past this size. A higher limit uses more of your plan per request. Applies from the next message."
+      >
+        <input
+          className="text-input"
+          type="number"
+          min={0}
+          value={handoffK}
+          onChange={e => setHandoffK(e.target.value)}
+          placeholder={`App default (${kTokens(defaultHandoff)})`}
+        />
       </Field>
     </Modal>
   )

@@ -19,6 +19,8 @@ export interface Project {
   model: string
   /** Effort for sessions that don't pick their own; unset uses Claude Code's default. */
   effort?: EffortLevel
+  /** Handoff limit for this project's sessions, in tokens; unset uses Settings.handoffTokens. */
+  handoffTokens?: number
   createdAt: number
   collapsed: boolean
 }

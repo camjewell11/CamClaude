@@ -1,5 +1,5 @@
 import type { CamApi, CamClientBridge } from '@shared/api'
-import type { SessionStatus, SessionView, Settings, UsageTotals } from '@shared/types'
+import type { SessionStatus, SessionView, UsageTotals } from '@shared/types'
 
 declare global {
   interface Window {
@@ -44,9 +44,9 @@ export const INDICATOR_LABEL: Record<Indicator, string> = {
   unread: 'Finished',
 }
 
-export function sizeTone(tokens: number, s: Settings): 'ok' | 'warn' | 'over' {
-  if (tokens >= s.handoffTokens) return 'over'
-  if (tokens >= s.warnTokens) return 'warn'
+export function sizeTone(tokens: number, warnAt: number, handoffAt: number): 'ok' | 'warn' | 'over' {
+  if (tokens >= handoffAt) return 'over'
+  if (tokens >= warnAt) return 'warn'
   return 'ok'
 }
 

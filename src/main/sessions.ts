@@ -63,6 +63,7 @@ import { addonById, cleanAddonIds } from '../shared/addons.ts'
 import { cleanModelChoices, type ModelChoice } from '../shared/models.ts'
 import { effectivePermissionMode } from '../shared/permissions.ts'
 import { cleanEffort, sessionEffort, type EffortLevel } from '../shared/effort.ts'
+import { limitsFor, type Limits } from '../shared/limits.ts'
 
 const CLIENT_APP = 'camclaude/0.1.0'
 
@@ -119,6 +120,8 @@ interface Live {
   handoffAttempts: number
   /** The latest prompt_suggestion, shown in the composer until the next prompt. */
   suggestion?: string
+  /** The handoff limit the process started with; quota-guard inside it reads it only at start. */
+  startedLimit: number
   /** When the last result arrived; a suggestion counts only if no prompt was sent after it. */
   lastResultAt: number
 }
@@ -593,9 +596,22 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
   }
 
+  /** The size limits that apply to a session: its project's, else the app's. */
+  private limits(id: string): Limits {
+    const rec = this.store.session(id)
+    return limitsFor(rec && this.store.project(rec.projectId), this.store.settings)
+  }
+
   private async ensureLive(id: string): Promise<Live | undefined> {
+    const { handoff: startedLimit } = this.limits(id)
     const existing = this.live.get(id)
-    if (existing) return existing
+    if (existing) {
+      const isBusy = existing.turnsQueued > 0 || existing.pending.size > 0 || existing.phase !== 'normal'
+      if (isBusy || existing.startedLimit === startedLimit) return existing
+      // The limit changed since the process started: resume in a new one, so quota-guard gets it too.
+      this.log(`[${id.slice(0, 8)}] restarting for a handoff limit of ${kTokens(startedLimit)}`)
+      this.stop(id)
+    }
     const rec = this.store.session(id)
     const project = rec && this.store.project(rec.projectId)
     if (!rec || !project) return undefined
@@ -619,6 +635,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       lastPushAt: 0,
       handoffAttempts: 0,
       lastResultAt: 0,
+      startedLimit,
     }
 
     await mkdir(this.uploadsDir, { recursive: true }).catch(() => {})
@@ -634,6 +651,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP,
         // session_state_changed messages, which tell this app when a turn is really over.
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        // Raises quota-guard's own limit to this one; without it, a higher limit here never applies.
+        QUOTA_GUARD_BLOCK_TOKENS: String(startedLimit),
       },
       // Loads ~/.claude settings, the project's .claude/settings*.json, and CLAUDE.md files.
       settingSources: ['user', 'project', 'local'],
@@ -852,12 +871,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** Every prompt sent has finished: go idle, and hand off if the session has grown too large. */
   private onSettled(id: string, live: Live): void {
-    const settings = this.store.settings
     const rec = this.store.session(id)
     if (!rec) return
     this.setStatus(id, 'idle')
     void this.refreshUsage(live)
-    const overSize = isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, settings.handoffTokens)
+    const overSize = isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, this.limits(id).handoff)
     if ((live.phase === 'stopping' || overSize) && !rec.archived) {
       this.startHandoff(id, live)
       return
@@ -932,7 +950,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     live.suggestion = undefined
     live.lastPushAt = Date.now()
     this.setStatus(id, 'handing-off')
-    const isOver = isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, this.store.settings.handoffTokens)
+    const isOver = isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, this.limits(id).handoff)
     this.notice(
       id,
       isOver
@@ -1076,11 +1094,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         isMain &&
         rec &&
         live.phase === 'normal' &&
-        isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, this.store.settings.hardStopTokens)
+        isOverLimit(rec.lastRequestTokens, rec.baselineTokens ?? 0, this.limits(id).hardStop)
       ) {
         live.phase = 'stopping'
         live.stopReason = 'size'
-        this.notice(id, `Past ${kTokens(this.store.settings.hardStopTokens)} tokens per request. Ending this turn so the session can hand off.`, 'warn')
+        this.notice(id, `Past ${kTokens(this.limits(id).hardStop)} tokens per request. Ending this turn so the session can hand off.`, 'warn')
       }
       if (isMain && live.phase === 'stopping') return deny(HARD_STOP_MESSAGE(live.stopReason ?? 'size', rec?.lastRequestTokens ?? 0))
 

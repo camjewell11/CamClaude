@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { EffortLevel } from '@shared/effort'
+import { limitsFor } from '@shared/limits'
 import type { ModelChoice } from '@shared/models'
 import { groupToolRuns } from '@shared/toolGroups'
 import type { ChatItem, Attachment, Project, SessionView, Settings } from '@shared/types'
@@ -65,8 +66,9 @@ export function ChatView({ session, project, settings, models, items, focus, all
   useEffect(() => setError(''), [session.id])
 
   const tokens = session.lastRequestTokens
-  const tone = sizeTone(tokens, settings)
-  const pct = Math.min(100, (tokens / settings.handoffTokens) * 100)
+  const handoffAt = limitsFor(project, settings).handoff
+  const tone = sizeTone(tokens, settings.warnTokens, handoffAt)
+  const pct = Math.min(100, (tokens / handoffAt) * 100)
 
   const send = async (text: string, attachments: Attachment[]) => {
     setError('')
@@ -131,7 +133,7 @@ export function ChatView({ session, project, settings, models, items, focus, all
           {tokens > 0 && (
             <span
               className={`size-meter tone-${tone}`}
-              title={`Each request re-sends ${kTokens(tokens)} tokens. Hands off at ${kTokens(settings.handoffTokens)}.`}
+              title={`Each request re-sends ${kTokens(tokens)} tokens. Hands off at ${kTokens(handoffAt)}.`}
             >
               <span className="meter">
                 <span style={{ width: `${pct}%` }} />
