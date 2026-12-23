@@ -2195,6 +2195,10 @@ html.remote .project-head {
     height: 40px;
     border-radius: 12px;
   }
+  /* The icon is smaller than its tap area, so the paperclip and camera can sit closer together. */
+  .round-button.attach {
+    margin-left: -8px;
+  }
   .thumb {
     width: 72px;
     height: 72px;

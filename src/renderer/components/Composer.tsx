@@ -4,7 +4,7 @@ import { MAX_ATTACHMENTS, MAX_TOTAL_BASE64, type Attachment } from '@shared/type
 import { prepareAttachment, type Attached } from '../attachments'
 
 import { isTouch } from '../touch'
-import { FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons'
+import { CameraIcon, FileIcon, PaperclipIcon, SendIcon, StopIcon } from './Icons'
 
 interface Props {
   onSend: (text: string, attachments: Attachment[]) => void | Promise<void>
@@ -22,7 +22,8 @@ interface Props {
 /**
  * The message box: Enter sends, Shift+Enter adds a line. On a phone, Enter adds a line and only the
  * send button sends, and the box doesn't take focus by itself (that would open the keyboard).
- * Files (photos, PDFs, anything else) come from the paperclip button, a paste, or a drop.
+ * Files (photos, PDFs, anything else) come from the paperclip button, a paste, or a drop. Touch
+ * screens also get a camera button, which skips the system's photo-or-file menu.
  */
 export function Composer({ onSend, onStop, busy, disabled, placeholder, initial, autoFocus, footer, suggestion }: Props) {
   const [text, setText] = useState(initial ?? '')
@@ -33,6 +34,7 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
   const [attachError, setAttachError] = useState('')
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (initial) setText(initial)
@@ -73,6 +75,12 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         setPreparing(n => n - 1)
       }
     }
+  }
+
+  const onPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? [...e.target.files] : []
+    e.target.value = '' // so picking the same file again still fires
+    void addFiles(files)
   }
 
   const removeAttached = (i: number) => {
@@ -203,17 +211,7 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         }}
       />
       <div className="composer-bar">
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          onChange={e => {
-            const files = e.target.files ? [...e.target.files] : []
-            e.target.value = '' // so picking the same file again still fires
-            void addFiles(files)
-          }}
-        />
+        <input ref={picker} type="file" multiple hidden onChange={onPicked} />
         <button
           className="round-button attach"
           onClick={() => picker.current?.click()}
@@ -223,6 +221,20 @@ export function Composer({ onSend, onStop, busy, disabled, placeholder, initial,
         >
           <PaperclipIcon size={18} />
         </button>
+        {touch && (
+          <>
+            <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={onPicked} />
+            <button
+              className="round-button attach"
+              onClick={() => camera.current?.click()}
+              disabled={disabled}
+              title="Take photo"
+              aria-label="Take photo"
+            >
+              <CameraIcon size={18} />
+            </button>
+          </>
+        )}
         <div className="composer-footer">
           {footer}
           {suggested && !touch && <span className="suggestion-hint"><kbd>Tab</kbd> to use the suggestion</span>}
