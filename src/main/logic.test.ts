@@ -327,9 +327,11 @@ test('cleanModelChoices keeps well-formed rows only', () => {
 
 test('priceFor picks the specific version before its family', () => {
   assert.deepEqual(priceFor('claude-opus-5-5'), { input: 4, output: 20, cacheRead: 0.2 })
+  assert.deepEqual(priceFor('claude-opus-5-6'), { input: 4, output: 20, cacheRead: 0.2 })
   assert.deepEqual(priceFor('claude-opus-4-8'), { input: 5, output: 25, cacheRead: 0.5 })
   assert.deepEqual(priceFor('claude-opus-4-1-20250805'), { input: 15, output: 75, cacheRead: 1.5 })
   assert.deepEqual(priceFor('claude-sonnet-5-5'), { input: 2, output: 10, cacheRead: 0.1 })
+  assert.deepEqual(priceFor('claude-sonnet-5-6'), { input: 2, output: 10, cacheRead: 0.1 })
   assert.deepEqual(priceFor('claude-sonnet-5'), { input: 2, output: 10, cacheRead: 0.2 })
   assert.deepEqual(priceFor('claude-fable-5-2'), { input: 8, output: 40, cacheRead: 0.2 })
   assert.deepEqual(priceFor('claude-haiku-5-5'), { input: 0.1, output: 0.5, cacheRead: 0.01 })
