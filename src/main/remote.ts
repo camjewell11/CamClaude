@@ -4,15 +4,18 @@
 // check on the socket, and by default it listens only on Tailscale addresses and localhost.
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
-import { extname, join, resolve, sep } from 'node:path'
+import { basename, extname, join, resolve, sep } from 'node:path'
 import type { Duplex } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 import QRCode from 'qrcode'
 import { WebSocket, WebSocketServer } from 'ws'
 
+import { resolveShared, saveShared } from './sharedFolder.ts'
 import { DESKTOP_ONLY, INVOKE_CHANNELS, type InvokeChannel, type WireToClient, type WireToServer } from '../shared/api.ts'
 import type { RemoteInfo, Settings } from '../shared/types.ts'
 
@@ -21,6 +24,8 @@ type RemoteSettings = Pick<Settings, 'remoteEnabled' | 'remotePort' | 'remoteSco
 export interface RemoteDeps {
   /** The built renderer (out/renderer). */
   staticDir: string
+  /** The shared folder's path, or '' when none is set. */
+  sharedFolder: () => string
   invoke: (viewer: string, method: InvokeChannel, args: unknown[]) => Promise<unknown>
   onDisconnect: (viewer: string) => void
   log: (line: string) => void
@@ -71,6 +76,11 @@ function readCookie(req: IncomingMessage, name: string): string {
     if (k === name) return decodeURIComponent(v.join('='))
   }
   return ''
+}
+
+function sameOrigin(req: IncomingMessage): boolean {
+  const { origin, host } = req.headers
+  return !!origin && !!host && URL.canParse(origin) && new URL(origin).host === host
 }
 
 export class RemoteServer {
@@ -191,6 +201,7 @@ export class RemoteServer {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer') // the token travels in the link
     res.setHeader('X-Frame-Options', 'DENY')
+    if (req.url?.startsWith('/shared/')) return this.shared(req, res)
     if (req.method !== 'GET' && req.method !== 'HEAD') return this.plain(res, 405, 'Method not allowed')
 
     const url = new URL(req.url ?? '/', 'http://x')
@@ -271,6 +282,40 @@ export class RemoteServer {
     }
   }
 
+  /** GET /shared/<path> downloads a file; PUT /shared/<folder>/<name> uploads one. */
+  private async shared(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.authed(req)) return this.denied(res)
+    const root = this.deps.sharedFolder()
+    try {
+      const rel = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice('/shared/'.length))
+      if (req.method === 'PUT') {
+        if (!sameOrigin(req)) return this.plain(res, 403, 'Wrong origin')
+        const cut = rel.lastIndexOf('/')
+        const name = await saveShared(root, rel.slice(0, Math.max(cut, 0)), rel.slice(cut + 1), req)
+        this.deps.log(`remote: saved ${name} to the shared folder`)
+        return this.plain(res, 201, name)
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') return this.plain(res, 405, 'Method not allowed')
+      const path = resolveShared(root, rel)
+      const info = await stat(path)
+      if (!info.isFile()) return this.plain(res, 404, 'Not found')
+      // Always a download: a shared HTML file must never run as part of this page.
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': info.size,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(path)).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}`,
+        'Cache-Control': 'no-store',
+      })
+      if (req.method === 'HEAD') return void res.end()
+      await pipeline(createReadStream(path), res)
+    } catch (err) {
+      this.deps.log(`remote: shared ${req.method} failed: ${String(err)}`)
+      if (res.headersSent || res.destroyed) return void res.destroy()
+      const code = (err as NodeJS.ErrnoException).code
+      this.plain(res, code === 'ENOENT' ? 404 : 400, code === 'ENOENT' ? 'Not found' : err instanceof Error ? err.message : String(err))
+    }
+  }
+
   private plain(res: ServerResponse, status: number, text: string): void {
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' })
     res.end(text)
@@ -290,9 +335,7 @@ export class RemoteServer {
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     const url = new URL(req.url ?? '/', 'http://x')
-    const origin = req.headers.origin
-    const sameOrigin = !!origin && !!req.headers.host && new URL(origin).host === req.headers.host
-    if (url.pathname !== '/ws' || !this.authed(req) || !sameOrigin) {
+    if (url.pathname !== '/ws' || !this.authed(req) || !sameOrigin(req)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
       socket.destroy()
       return

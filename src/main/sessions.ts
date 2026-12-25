@@ -40,6 +40,7 @@ import type {
 import { findHits, matchesAll, searchDocs, searchTerms, type SearchDoc } from './search.ts'
 import { ChatLog, checkAttachments, safeFileName, splitAttachments, toolSummary, userContent } from './chatlog.ts'
 import { claudeBinary } from './claudeBinary.ts'
+import type { PermissionModeSetting } from '../shared/types.ts'
 import { loadEnvFiles } from './envfiles.ts'
 import {
   HANDOFF_TOOL_MESSAGE,
@@ -59,6 +60,7 @@ import {
 } from './guard.ts'
 import type { Store } from './store.ts'
 import type { AddonStore } from './addons.ts'
+import { sharedToolAllowed } from './sharedFolder.ts'
 import { addonById, cleanAddonIds } from '../shared/addons.ts'
 import { cleanModelChoices, type ModelChoice } from '../shared/models.ts'
 import { effectivePermissionMode } from '../shared/permissions.ts'
@@ -639,6 +641,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
 
     await mkdir(this.uploadsDir, { recursive: true }).catch(() => {})
+    const shared = this.store.settings.sharedFolder
     const options: Options = {
       cwd: project.folder,
       // Attached files are saved here; Claude reads them without a permission prompt.
@@ -656,7 +659,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       },
       // Loads ~/.claude settings, the project's .claude/settings*.json, and CLAUDE.md files.
       settingSources: ['user', 'project', 'local'],
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend(project, Object.keys(env.vars)) },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend(project, Object.keys(env.vars), shared) },
       permissionMode: mode,
       allowDangerouslySkipPermissions: mode === 'bypassPermissions',
       model: rec.model || project.model || undefined,
@@ -666,7 +669,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       // Only the add-ons this session opted in to; the user's own plugins load from settings as usual.
       ...(plugins.length ? { plugins: plugins.map(path => ({ type: 'local' as const, path })) } : {}),
       pathToClaudeCodeExecutable: claudeBinary(this.store.settings.claudeExecutable),
-      canUseTool: this.canUseTool(id, live),
+      canUseTool: this.canUseTool(id, live, shared, mode),
       hooks: {
         PreToolUse: [{ hooks: [this.preToolUse(id, live)] }],
         PostToolUse: [{ hooks: [this.postToolUse(live)] }],
@@ -1039,11 +1042,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     })
   }
 
-  private canUseTool(id: string, live: Live): CanUseTool {
+  private canUseTool(id: string, live: Live, shared: string, mode: PermissionModeSetting): CanUseTool {
     return async (toolName, input, opts): Promise<PermissionResult> => {
       if (live.phase === 'writing-handoff' && HANDOFF_TOOLS.has(toolName)) {
         return { behavior: 'allow', updatedInput: input }
       }
+      if (sharedToolAllowed(shared, mode, toolName, input)) return { behavior: 'allow', updatedInput: input }
       const requestId = randomUUID()
 
       if (toolName === 'AskUserQuestion') {
@@ -1225,7 +1229,7 @@ const firstLine = (text: string) => {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'
 
-function systemAppend(project: Project, envNames: string[]): string {
+function systemAppend(project: Project, envNames: string[], shared: string): string {
   const parts: string[] = []
   if (project.guidance.trim()) {
     parts.push(`# Project guidance (${project.name})\n\n${project.guidance.trim()}`)
@@ -1235,6 +1239,14 @@ function systemAppend(project: Project, envNames: string[]): string {
       `# Environment\n\nThese environment variables are set for this session from the project's .env ` +
         `files: ${envNames.join(', ')}. Use them by reference (for example $NAME in a shell command). ` +
         `Never print, echo, log, or write their values.`,
+    )
+  }
+  if (shared) {
+    parts.push(
+      `# Shared folder\n\n\`${shared}\` is a folder that CamClaude on the user's other PCs and phone also uses. ` +
+        `Look there when the user mentions a shared file or one from another device, and save there when they want a ` +
+        `file on another device. Other sessions use it too: don't replace or delete files you didn't create unless ` +
+        `the user asks. If it can't be reached, say so instead of saving somewhere else.`,
     )
   }
   return parts.join('\n\n')

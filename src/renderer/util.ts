@@ -53,6 +53,47 @@ export function sizeTone(tokens: number, warnAt: number, handoffAt: number): 'ok
 export const errorText = (err: unknown) =>
   String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
+/**
+ * Copies text. Browsers offer navigator.clipboard only on https and localhost, and phones load this
+ * page over http, so they get the older copy command, which has to run inside the tap itself.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Not allowed right now: try the older way.
+    }
+  }
+  const focused = document.activeElement
+  const area = document.createElement('textarea')
+  area.value = text
+  area.readOnly = true // keeps the phone keyboard closed
+  // 16px stops iOS from zooming the page.
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;user-select:text;-webkit-user-select:text'
+  document.body.append(area)
+  area.focus({ preventScroll: true })
+  area.setSelectionRange(0, text.length)
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    // Reported as not copied.
+  }
+  area.remove()
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  return ok
+}
+
+/** A file size, short: 950 B, 45 KB, 12.3 MB. */
+export function fileSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 /** A cost in USD, short: $0.42, $15, $1.2k. */
 export function money(usd: number): string {
   if (usd <= 0) return '$0'

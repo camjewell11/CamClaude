@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { RemoteInfo, Settings } from '@shared/types'
-import { cam, errorText } from '../util'
+import { cam, copyText, errorText } from '../util'
 import { Field, Modal } from './Modal'
 
 /** Turns the phone server on and off and shows how to connect. Changes apply immediately. */
@@ -124,7 +124,8 @@ function RemoteSection({ settings }: { settings: Settings }) {
                     <button
                       className="btn"
                       onClick={() =>
-                        void navigator.clipboard.writeText(u).then(() => {
+                        void copyText(u).then(ok => {
+                          if (!ok) return
                           setCopied(u)
                           setTimeout(() => setCopied(''), 1200)
                         })
@@ -202,6 +203,7 @@ const K = 1000
 /** Handoff thresholds, cleanup timing, and notifications. */
 export function SettingsDialog({ settings, onClose }: { settings: Settings; onClose: () => void }) {
   const [s, setS] = useState(settings)
+  const [error, setError] = useState('')
   const num = (key: keyof Settings, scale = 1) => ({
     type: 'number',
     min: 0,
@@ -217,6 +219,7 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
       onClose={onClose}
       footer={
         <>
+          {error && <span className="error-line inline">{error}</span>}
           {invalid && <span className="error-line inline">Hard stop must be at or above the handoff size.</span>}
           <button className="btn" onClick={onClose}>
             Cancel
@@ -228,7 +231,9 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
               // Remote access settings apply on their own (below); don't overwrite them here.
               const { remoteEnabled, remotePort, remoteScope, remoteToken, ...rest } = s
               void [remoteEnabled, remotePort, remoteScope, remoteToken]
-              void cam().updateSettings(rest).then(onClose)
+              void cam()
+                .updateSettings(rest)
+                .then(onClose, err => setError(errorText(err)))
             }}
           >
             Save
@@ -269,6 +274,19 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
           <input className="text-input" {...num('idleProcessMinutes')} />
         </Field>
       </div>
+
+      <h3>Shared folder</h3>
+      <Field
+        label="Folder every device shares"
+        hint="Use the same folder on each PC, for example one on a NAS. Sessions can read and save files there, and phones get a Shared files page. Blank turns it off. Applies to sessions started after saving."
+      >
+        <input
+          className="text-input"
+          value={s.sharedFolder}
+          placeholder={String.raw`\\nas\share\CamClaude`}
+          onChange={e => setS({ ...s, sharedFolder: e.target.value })}
+        />
+      </Field>
 
       <h3>Remote access</h3>
       <RemoteSection settings={settings} />

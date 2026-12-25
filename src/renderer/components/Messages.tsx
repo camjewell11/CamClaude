@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { toolNameSummary, type ToolItem } from '@shared/toolGroups'
 import type { ChatItem } from '@shared/types'
 import { useBackToClose } from '../touch'
+import { copyText } from '../util'
 import { ChevronIcon, FileIcon, HandoffIcon, NoteIcon, ToolIcon } from './Icons'
 
 const mdComponents = {
@@ -18,20 +19,20 @@ const mdComponents = {
 }
 
 function CodeBlock({ children }: { children?: React.ReactNode }) {
-  const [copied, setCopied] = useState(false)
+  const [label, setLabel] = useState('Copy')
   return (
     <div className="codeblock">
       <button
         className="copy"
         onClick={e => {
           const text = (e.currentTarget.nextElementSibling as HTMLElement | null)?.innerText ?? ''
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1200)
+          void copyText(text).then(ok => {
+            setLabel(ok ? 'Copied' : "Couldn't copy")
+            setTimeout(() => setLabel('Copy'), 1200)
           })
         }}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {label}
       </button>
       <pre>{children}</pre>
     </div>

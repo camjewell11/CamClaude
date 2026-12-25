@@ -5,6 +5,7 @@ import { ChatView } from './components/ChatView'
 import { HomeView } from './components/HomeView'
 import { UsageView } from './components/UsageView'
 import { SearchView } from './components/SearchView'
+import { SharedView } from './components/SharedView'
 import { NewProjectDialog } from './components/NewProjectDialog'
 import { ProjectDialog } from './components/ProjectDialog'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -18,6 +19,8 @@ export type View =
   | { kind: 'session'; id: string; focus?: string }
   | { kind: 'usage' }
   | { kind: 'search' }
+  /** The shared folder, on phones and client windows; the PC opens it in File Explorer. */
+  | { kind: 'shared' }
 type Dialog = null | { kind: 'newProject' } | { kind: 'project'; id: string } | { kind: 'settings' }
 
 function merge(chats: Record<string, ChatItem[]>, u: ChatUpdate): Record<string, ChatItem[]> {
@@ -195,6 +198,8 @@ export function App() {
             onMenu={openDrawer}
             waiting={waiting}
           />
+        ) : view.kind === 'shared' ? (
+          <SharedView onMenu={openDrawer} waiting={waiting} />
         ) : view.kind === 'usage' ? (
           <UsageView state={state} onSelect={setView} onMenu={openDrawer} waiting={waiting} />
         ) : (

@@ -11,6 +11,7 @@ import type {
   Project,
   RemoteInfo,
   SearchResult,
+  SharedListing,
   Settings,
 } from './types.ts'
 import type { EffortLevel } from './effort.ts'
@@ -38,6 +39,8 @@ export interface CamApi {
   openFolder(path: string): Promise<void>
   knownFolders(): Promise<KnownFolder[]>
   folderInfo(path: string): Promise<FolderInfo>
+  /** Lists a folder inside the shared folder; '' is the top. Downloads and uploads use HTTP (/shared/). */
+  listShared(path: string): Promise<SharedListing>
 
   /**
    * addons: ids from src/shared/addons.ts that this session (and its successors) load.
@@ -114,6 +117,7 @@ export const INVOKE_CHANNELS = [
   'openFolder',
   'knownFolders',
   'folderInfo',
+  'listShared',
   'createSession',
   'setModel',
   'setEffort',

@@ -94,6 +94,8 @@ export interface Settings {
   claudeExecutable: string
   /** Projects may use bypass permissions mode. Off: they start in default mode instead. */
   allowBypassPermissions: boolean
+  /** Full path of a folder every PC and phone shares, usually on a NAS; '' = none. */
+  sharedFolder: string
   /** Serve the UI to other devices (phone) over the network. */
   remoteEnabled: boolean
   remotePort: number
@@ -280,10 +282,25 @@ export const DEFAULT_SETTINGS: Settings = {
   projectsRoot: '',
   claudeExecutable: '',
   allowBypassPermissions: false,
+  sharedFolder: '',
   remoteEnabled: false,
   remotePort: 8765,
   remoteScope: 'tailscale',
   remoteToken: '',
+}
+
+export interface SharedEntry {
+  name: string
+  folder: boolean
+  size: number
+  modified: number
+}
+
+export interface SharedListing {
+  /** Relative to the shared folder, with forward slashes; '' is the shared folder itself. */
+  path: string
+  /** Folders first, then files, by name. */
+  entries: SharedEntry[]
 }
 
 /** One message that matched a search. */

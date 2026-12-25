@@ -54,6 +54,14 @@ running several sessions across projects without watching them all the time.
   share of the weekly limit, and each session's totals. Cost is the API list-price equivalent,
   counted from Claude Code's transcripts, not what a subscription bills.
 
+## Share files between devices
+
+Settings > **Shared folder** takes one folder that every device uses, usually on a NAS. Enter the same
+folder in CamClaude on each PC. Sessions are told about it and read files there without asking. They
+also save there without asking, unless the project's permission mode asks before edits. **Shared files**
+in the sidebar opens the folder in File Explorer on a PC. On a phone it opens a page that lists,
+downloads, and uploads files. An upload never replaces a file with the same name.
+
 ## Use it from your phone
 
 CamClaude can serve the same UI to your phone's browser. Sessions still run on the PC, so the PC

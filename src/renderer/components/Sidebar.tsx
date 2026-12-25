@@ -4,7 +4,7 @@ import { movedIds } from '@shared/order'
 import type { AppState, Project, RateWindow, SessionView, UsageRow } from '@shared/types'
 import type { View } from '../App'
 import { ago, cam, clock, indicator, INDICATOR_LABEL, money, type Indicator } from '../util'
-import { ArchiveIcon, ChevronIcon, GearIcon, GripIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons'
+import { ArchiveIcon, ChevronIcon, FolderIcon, GearIcon, GripIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons'
 import { Menu, type MenuItem } from './Menu'
 import { useLongPress } from '../touch'
 
@@ -92,6 +92,15 @@ export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onP
         >
           <SearchIcon /> Search
         </button>
+        {state.settings.sharedFolder && (
+          <button
+            className={`side-button ${view.kind === 'shared' ? 'selected' : ''}`}
+            onClick={() => (cam().isRemote ? onSelect({ kind: 'shared' }) : void cam().openFolder(state.settings.sharedFolder))}
+            title={cam().isRemote ? 'Files every device shares' : `Open ${state.settings.sharedFolder} in File Explorer`}
+          >
+            <FolderIcon /> Shared files
+          </button>
+        )}
       </div>
 
       <div className="glance" role="group" aria-label="Session status">

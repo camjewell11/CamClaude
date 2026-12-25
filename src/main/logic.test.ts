@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
 
 import { parseEnv } from './envfiles.ts'
+import { cleanSharedFolder, isInShared, listShared, resolveShared, saveShared, sharedToolAllowed } from './sharedFolder.ts'
 import { findHits, searchDocs, searchTerms, snippet } from './search.ts'
 import { movedIds } from '../shared/order.ts'
 import {
@@ -687,4 +692,52 @@ test('parseDeckCommand accepts only well-formed show and respond messages', () =
   assert.equal(parseDeckCommand('{"op":"remove","sessionId":"a"}'), null)
   assert.equal(parseDeckCommand('not json'), null)
   assert.equal(parseDeckCommand('null'), null)
+})
+
+test('the shared folder setting takes full paths only', () => {
+  assert.equal(cleanSharedFolder('  "\\\\nas\\pool\\CamClaude"  '), '\\\\nas\\pool\\CamClaude')
+  assert.equal(cleanSharedFolder(''), '')
+  assert.equal(cleanSharedFolder(undefined), '')
+  assert.throws(() => cleanSharedFolder('CamClaude'))
+  assert.throws(() => cleanSharedFolder('\\CamClaude'))
+})
+
+test('shared paths stay inside the shared folder', () => {
+  const root = '\\\\nas\\pool\\CamClaude'
+  assert.equal(resolveShared(root, ''), root)
+  assert.equal(resolveShared(root, 'a/b.txt'), `${root}\\a\\b.txt`)
+  for (const bad of ['..', '../x', 'a\\..\\..\\x', 'C:\\Windows', 'a.txt:stream']) assert.throws(() => resolveShared(root, bad), bad)
+  assert.throws(() => resolveShared('', 'a.txt'))
+  assert.ok(isInShared(root, '\\\\NAS\\pool\\camclaude\\a.txt'))
+  assert.ok(!isInShared(root, '\\\\nas\\pool\\CamClaude2\\a.txt'))
+  assert.ok(!isInShared(root, `${root}\\..\\other.txt`))
+})
+
+test('sessions use the shared folder without asking, except for writes in asking modes', () => {
+  const root = '\\\\nas\\pool\\CamClaude'
+  const file = { file_path: `${root}\\a.txt` }
+  assert.ok(sharedToolAllowed(root, 'default', 'Read', file))
+  assert.ok(sharedToolAllowed(root, 'plan', 'Grep', { path: root, pattern: '..x' }))
+  assert.ok(sharedToolAllowed(root, 'auto', 'Write', file))
+  assert.ok(!sharedToolAllowed(root, 'default', 'Write', file))
+  assert.ok(!sharedToolAllowed(root, 'plan', 'Edit', file))
+  assert.ok(!sharedToolAllowed(root, 'auto', 'Bash', { command: 'dir', ...file }))
+  assert.ok(!sharedToolAllowed(root, 'auto', 'Read', { file_path: '\\\\nas\\pool\\secret.txt' }))
+  assert.ok(!sharedToolAllowed(root, 'auto', 'Glob', { path: root, pattern: '../*' }))
+  assert.ok(!sharedToolAllowed('', 'auto', 'Read', file))
+})
+
+test('shared uploads never replace a file and leave nothing behind when they break', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'camclaude-shared-'))
+  try {
+    assert.equal(await saveShared(root, '', 'a.txt', Readable.from(['one'])), 'a.txt')
+    assert.equal(await saveShared(root, '', 'A.txt', Readable.from(['two'])), 'A (2).txt')
+    assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'one')
+    const broken = Readable.from((async function* () { yield 'x'; throw new Error('lost') })())
+    await assert.rejects(saveShared(root, '', 'b.txt', broken))
+    assert.deepEqual((await listShared(root, '')).entries.map(e => e.name).sort(), ['A (2).txt', 'a.txt'])
+    assert.equal(readdirSync(root).length, 2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

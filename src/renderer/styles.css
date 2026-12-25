@@ -2531,3 +2531,46 @@ html.remote .project-head {
     display: none; /* drag doesn't work with touch; use Move up and Move down in the menu */
   }
 }
+
+/* ---- shared files ------------------------------------------------------------------------ */
+
+.shared-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shared-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--faint);
+}
+.shared-path button {
+  color: var(--accent);
+  padding: 4px 0;
+}
+.shared-path button:disabled {
+  color: var(--text);
+}
+.shared-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+}
+.shared-row:hover {
+  background: var(--hover);
+}
+.shared-row svg {
+  flex: none;
+  color: var(--muted);
+}
+.shared-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

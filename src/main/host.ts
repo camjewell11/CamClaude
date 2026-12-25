@@ -15,6 +15,7 @@ import { DeckServer, deckSummary } from './deck.ts'
 import { lanAddresses, newToken, RemoteServer, tailscaleAddresses } from './remote.ts'
 import { screenshotAndQuit } from './screenshot.ts'
 import { SessionManager } from './sessions.ts'
+import { cleanSharedFolder, listShared } from './sharedFolder.ts'
 import { Store } from './store.ts'
 import { claudeProjectsDir, summarize, UsageLedger, weekStartDay } from './usage.ts'
 
@@ -186,6 +187,7 @@ async function startUsage(): Promise<void> {
 
 const remote = new RemoteServer({
   staticDir: rendererDir,
+  sharedFolder: () => store.settings.sharedFolder,
   invoke: (viewer, method, args) => dispatch(viewer, method, args),
   onDisconnect: viewer => sessions.setFocus(viewer, null),
   log,
@@ -339,6 +341,7 @@ const handlers: Handlers = {
   },
   knownFolders: () => sessions.knownFolders(),
   folderInfo: async path => folderInfo(path),
+  listShared: path => listShared(store.settings.sharedFolder, typeof path === 'string' ? path : ''),
   createSession: async (projectId, prompt, images, addons, model, effort) =>
     sessions.createSession(
       projectId,
@@ -368,7 +371,7 @@ const handlers: Handlers = {
   },
   updateSettings: async (patch: Partial<Settings>) => {
     const before = { ...store.settings }
-    const s = store.updateSettings(patch)
+    const s = store.updateSettings('sharedFolder' in patch ? { ...patch, sharedFolder: cleanSharedFolder(patch.sharedFolder) } : patch)
     if (REMOTE_KEYS.some(k => before[k] !== s[k])) await applyRemote()
     send('state', state())
     return s
