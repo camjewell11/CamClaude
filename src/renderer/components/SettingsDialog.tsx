@@ -155,7 +155,7 @@ function RemoteSection({ settings }: { settings: Settings }) {
   )
 }
 
-/** The other PCs phones can switch to through this one. Changes apply immediately. */
+/** The other PCs that phones and Claude sessions can reach through this one. Changes apply immediately. */
 function OtherPcsSection() {
   const [pcs, setPcs] = useState<PcSetup[]>([])
   const [name, setName] = useState('')
@@ -182,7 +182,8 @@ function OtherPcsSection() {
     <div className="remote">
       <p className="field-hint">
         Your phone keeps its connection to this PC and gets a switch for each PC you add here. On the other PC, turn on
-        remote access and copy its link. This PC must be on for your phone to reach the others.
+        remote access and copy its link. This PC must be on for your phone to reach the others. Claude sessions on this PC
+        can also list, read, and send prompts to sessions on the PCs you add.
       </p>
       {pcs.map(p => (
         <div key={p.id} className="row">
@@ -359,7 +360,7 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
 
       {!cam().isRemote && settings.remoteEnabled && (
         <>
-          <h3>Other PCs on my phone</h3>
+          <h3>Other PCs</h3>
           <OtherPcsSection />
         </>
       )}

@@ -60,6 +60,7 @@ import {
 } from './guard.ts'
 import type { Store } from './store.ts'
 import type { AddonStore } from './addons.ts'
+import { PC_READ_TOOLS, PC_SERVER, type PcTools } from './pcTools.ts'
 import { sharedToolAllowed } from './sharedFolder.ts'
 import { addonById, cleanAddonIds } from '../shared/addons.ts'
 import { cleanModelChoices, type ModelChoice } from '../shared/models.ts'
@@ -164,14 +165,16 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private readonly uploadsDir: string
   private readonly log: (line: string) => void
   private readonly addons?: AddonStore
+  private readonly pcTools?: PcTools
 
-  constructor(store: Store, handoffDir: string, log: (line: string) => void, addons?: AddonStore) {
+  constructor(store: Store, handoffDir: string, log: (line: string) => void, addons?: AddonStore, pcTools?: PcTools) {
     super()
     this.store = store
     this.handoffDir = handoffDir
     this.uploadsDir = join(dirname(handoffDir), 'uploads')
     this.log = log
     this.addons = addons
+    this.pcTools = pcTools
     for (const w of store.rateLimits) this.rateLimits.set(w.kind, w)
   }
 
@@ -642,6 +645,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
     await mkdir(this.uploadsDir, { recursive: true }).catch(() => {})
     const shared = this.store.settings.sharedFolder
+    const pcServer = this.pcTools?.server(() => this.titleOf(id))
     const options: Options = {
       cwd: project.folder,
       // Attached files are saved here; Claude reads them without a permission prompt.
@@ -668,6 +672,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       promptSuggestions: true,
       // Only the add-ons this session opted in to; the user's own plugins load from settings as usual.
       ...(plugins.length ? { plugins: plugins.map(path => ({ type: 'local' as const, path })) } : {}),
+      // Sessions on the user's other PCs, when Settings lists any.
+      ...(pcServer ? { mcpServers: { [PC_SERVER]: pcServer }, allowedTools: PC_READ_TOOLS } : {}),
       pathToClaudeCodeExecutable: claudeBinary(this.store.settings.claudeExecutable),
       canUseTool: this.canUseTool(id, live, shared, mode),
       hooks: {
@@ -1067,7 +1073,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         requestId,
         toolName,
         title: opts.title ?? `Claude wants to use ${toolName}`,
-        detail: permissionDetail(toolName, input),
+        detail: this.pcTools?.permissionDetail(toolName, input) ?? permissionDetail(toolName, input),
         canAlwaysAllow: !!opts.suggestions?.length,
       }
       const r = await this.waitFor(id, live, req, opts.signal)

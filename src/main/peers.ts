@@ -9,7 +9,7 @@ import { request as requestTls } from 'node:https'
 
 import { WebSocket } from 'ws'
 
-import type { WireToClient, WireToServer } from '../shared/api.ts'
+import type { InvokeChannel, WireToClient, WireToServer } from '../shared/api.ts'
 import type { PcSetup, PcStatus, SessionView } from '../shared/types.ts'
 import { parseConnectLink } from './clientLink.ts'
 
@@ -21,6 +21,10 @@ interface Peer {
 
 const RETRY_MS = 5000
 const PING_MS = 10_000
+const CALL_MS = 60_000
+
+/** Marks a connection from another PC, which must not count as a phone (see RemoteServer.watch). */
+export const PEER_HEADER = 'x-camclaude-peer'
 
 /** Sessions that need you: the same rule as the sidebar's "need you" chip. */
 export const countWaiting = (sessions: Pick<SessionView, 'archived' | 'status'>[]) =>
@@ -53,7 +57,7 @@ class PeerLink {
     const { origin } = new URL(this.peer.link)
     const ws = new WebSocket(`${origin.replace(/^http/, 'ws')}/ws`, {
       origin,
-      headers: { Cookie: cookieFor(this.peer) },
+      headers: { Cookie: cookieFor(this.peer), [PEER_HEADER]: '1' },
       handshakeTimeout: 6000,
     })
     this.ws = ws
@@ -91,6 +95,9 @@ class PeerLink {
     this.ws?.close()
   }
 }
+
+/** Calls the CamApi of another PC. */
+export type PeerCall = (method: InvokeChannel, ...args: unknown[]) => Promise<unknown>
 
 export interface Relay {
   message: (raw: string) => void
@@ -241,6 +248,66 @@ export class PeerHub {
         this.relays.delete(entry)
         link.close()
       },
+    }
+  }
+
+  /** Runs `fn` with a connection to another PC, then hangs up. Throws when that PC can't be reached. */
+  async use<T>(id: string, fn: (call: PeerCall) => Promise<T>): Promise<T> {
+    const peer = this.peers.find(p => p.id === id)
+    if (!peer) throw new Error('That PC was removed.')
+    const calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+    let nextId = 1
+    let link: PeerLink | undefined
+    try {
+      await new Promise<void>((resolve, reject) => {
+        link = new PeerLink(peer, {
+          up: resolve,
+          message: raw => {
+            let msg: WireToClient
+            try {
+              msg = JSON.parse(raw) as WireToClient
+            } catch {
+              return // Not a message this version knows.
+            }
+            if ('event' in msg) return
+            const waiting = calls.get(msg.id)
+            calls.delete(msg.id)
+            if (msg.error !== undefined) waiting?.reject(new Error(msg.error))
+            else waiting?.resolve(msg.result)
+          },
+          down: rejected => {
+            const err = new Error(
+              rejected
+                ? `${peer.name} rejected its saved link. Add its new link in Settings.`
+                : `Can't reach ${peer.name}. It must be on and awake, with CamClaude running and phone access on.`,
+            )
+            reject(err)
+            for (const c of calls.values()) c.reject(err)
+            calls.clear()
+          },
+        })
+      })
+      return await fn((method, ...args) => {
+        const call = nextId++
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            calls.delete(call)
+            reject(new Error(`${peer.name} didn't answer in time.`))
+          }, CALL_MS)
+          const done =
+            <A>(f: (a: A) => void) =>
+            (a: A) => {
+              clearTimeout(timer)
+              f(a)
+            }
+          calls.set(call, { resolve: done(resolve), reject: done(reject) })
+          if (link?.send(JSON.stringify({ id: call, method, args } satisfies WireToServer))) return
+          calls.delete(call)
+          done(reject)(new Error(`Lost the connection to ${peer.name}.`))
+        })
+      })
+    } finally {
+      link?.close()
     }
   }
 

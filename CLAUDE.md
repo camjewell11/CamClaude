@@ -26,6 +26,10 @@ See README.md for features and layout.
 - A phone can show another PC's sessions: `/ws?pc=<id>` and `/shared/...?pc=<id>` go through `PeerHub`
   (src/main/peers.ts) to that PC's own phone server. That PC might run an older version, so the relay
   must use only calls and events it already has. Links hold tokens: keep them out of `AppState`.
+- Claude sessions reach other PCs through `src/main/pcTools.ts` (an in-process MCP server) and
+  `PeerHub.use`. The other PC's `getState` includes its `remoteToken`, so format chosen fields and never
+  return it whole. Connections between PCs carry `PEER_HEADER` and don't count as phones; without that,
+  two PCs that list each other keep each other's connections open forever.
 - `src/main/index.ts` only picks a mode: `host.ts` (the full app) or `client.ts` (client mode, when
   `client.json` exists in userData). Both are separate Rollup entries in `electron.vite.config.ts`
   so they build next to `index.js`; their `../renderer` and `../preload` paths depend on that.

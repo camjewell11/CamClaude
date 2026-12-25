@@ -41,6 +41,7 @@ import {
   UsageLedger,
   weekStartDay,
 } from './usage.ts'
+import { findSession, formatChat, PcTools, peerPrompt } from './pcTools.ts'
 import { countWaiting, PeerHub } from './peers.ts'
 import { RemoteServer } from './remote.ts'
 import { clearClientLink, parseConnectLink, readClientLink, saveClientLink } from './clientLink.ts'
@@ -843,4 +844,78 @@ test('a phone reaches another PC through this one', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
   assert.equal(countWaiting([{ archived: false, status: 'error' }, { archived: false, status: 'running' }]), 1)
+})
+
+test('a session lists, reads, and prompts sessions on another PC', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'camclaude-pctools-'))
+  const quiet = () => undefined
+  const id = '11111111-aaaa-4aaa-8aaa-111111111111'
+  const session = { id, projectId: 'p', title: 'Build it', status: 'idle', archived: false, lastActivity: 1, pending: [] as unknown[], successorId: undefined as string | undefined }
+  const sent: unknown[][] = []
+  const hubB = new PeerHub(join(dir, 'b.json'), quiet)
+  const b = new RemoteServer({
+    staticDir: dir,
+    sharedFolder: () => '',
+    invoke: async (_v, method, args) => {
+      if (method === 'getState') return { projects: [{ id: 'p', name: 'Games' }], sessions: [session], settings: { remoteToken: 'token-b' } }
+      if (method === 'getChat') return [{ kind: 'user', id: '1', text: 'old' }, { kind: 'assistant', id: '2', text: 'done' }]
+      if (method !== 'send') throw new Error('unexpected')
+      sent.push(args)
+      session.status = 'running'
+      setTimeout(() => (session.status = 'idle'), 500)
+      return undefined
+    },
+    onDisconnect: quiet,
+    peers: hubB,
+    pcs: () => [],
+    log: quiet,
+  })
+  const start = () => b.apply({ remoteEnabled: true, remotePort: 18767, remoteScope: 'tailscale', remoteToken: 'token-b' })
+  const hub = new PeerHub(join(dir, 'a.json'), quiet)
+  const tools = new PcTools(hub, 'PC-A', quiet)
+  // The handlers, without the MCP transport around them.
+  const t = tools as unknown as {
+    list: (pc?: string) => Promise<string>
+    read: (a: { pc?: string; session: string; messages?: number; waitSeconds?: number }) => Promise<string>
+    send: (a: { pc?: string; session: string; prompt: string }, title: string) => Promise<string>
+  }
+  try {
+    assert.equal(tools.server(() => ''), undefined) // no other PC, no tools
+    await start()
+    hub.add('Cam Gaming', 'http://127.0.0.1:18767/?t=token-b')
+    assert.ok(tools.server(() => ''))
+    let watching = false
+    const watch = hubB.watch.bind(hubB)
+    hubB.watch = on => {
+      watching ||= on
+      watch(on)
+    }
+    const listed = await t.list()
+    assert.match(listed, /Cam Gaming:\n- Build it \| project: Games \| idle .*11111111-aaaa/)
+    assert.ok(!listed.includes('token-b'))
+
+    assert.match(await t.send({ pc: 'cam gaming', session: id, prompt: 'run the build' }, 'My task'), /Sent to “Build it”/)
+    assert.equal(sent[0][0], id)
+    assert.match(String(sent[0][1]), /from the session “My task” on PC-A\. The user didn't type it\.[^]*\n\nrun the build$/)
+    const reply = await t.read({ session: id.slice(0, 8), messages: 1, waitSeconds: 10 })
+    assert.match(reply, /Status: idle\.\n\n\[assistant\] done$/)
+    assert.equal(watching, false) // another PC's connection isn't a phone
+
+    const detail = tools.permissionDetail('mcp__camclaude-pcs__send_to_pc_session', { session: id, prompt: 'hi' })
+    assert.equal(detail, 'To “Build it” on Cam Gaming\n\nhi')
+    assert.equal(tools.permissionDetail('Bash', {}), undefined)
+
+    session.successorId = 'next'
+    await assert.rejects(t.send({ session: id, prompt: 'x' }, ''), /successor, next/)
+    await assert.rejects(t.read({ pc: 'nope', session: id }), /No single PC is named nope/)
+    assert.equal(sent.length, 1)
+    await b.stop()
+    await assert.rejects(t.read({ session: id }), /Can't reach Cam Gaming/)
+  } finally {
+    await b.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  assert.throws(() => findSession([], 'abc'), /No session/)
+  assert.ok(formatChat([{ kind: 'user', id: '1', text: 'x'.repeat(10_000) }], 10).includes('4000 more characters'))
+  assert.ok(!peerPrompt('a\nb', 'PC', 'x').split('\n')[0].includes('\n'))
 })

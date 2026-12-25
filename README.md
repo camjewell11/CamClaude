@@ -92,13 +92,27 @@ phone stays connected to one PC, which passes everything on to the others.
 
 1. On the other PC, install Tailscale, sign in to the same account, turn on **Allow access from my
    phone**, and copy the link.
-2. On the PC your phone connects to, open Settings → **Other PCs on my phone**. Enter a name, paste the
+2. On the PC your phone connects to, open Settings → **Other PCs**. Enter a name, paste the
    link, and select **Add**.
 
 A switch appears at the top of the phone's sidebar, with a count of the sessions that need you on each
 PC. The phone remembers the last PC you chose. Both PCs must be on and awake to see the other PC's
 sessions. **Sign out all devices** on the other PC breaks its saved link; add the new link to fix it.
 The links are saved in `%APPDATA%\camclaude\peers.json` and work like passwords.
+
+## Let Claude reach sessions on another PC
+
+Sessions on a PC that lists another one under Settings → **Other PCs** get three tools: list the other
+PC's sessions, read one, and send it a prompt. Ask in your own words, for example "ask the Games session
+on Cam Gaming to run the build, and tell me the result".
+
+- To make it work both ways, add each PC's link on the other PC.
+- Reading runs without a prompt. Sending follows the project's permission mode, so the default mode asks
+  you first and shows the full message.
+- The message arrives marked as sent by Claude, and the other session acts under its own project's
+  permissions. Claude can't answer permission prompts on the other PC.
+- A session gets the tools when its Claude Code process starts, so one that was already running when you
+  added the PC gets them after its next restart (10 idle minutes by default).
 
 ## Use it from another PC
 
@@ -132,6 +146,7 @@ script is needed.
 | `src/main/host.ts` | The full app: window, tray, API handlers, remote server |
 | `src/main/client.ts` | Client mode: a window onto another PC's CamClaude |
 | `src/main/sessions.ts` | Session lifecycle, status, permission prompts, guards, handoff, cleanup |
+| `src/main/pcTools.ts` | Tools for sessions to list, read, and prompt sessions on other PCs |
 | `src/main/guard.ts` | Size and loop guards and the handoff prompts (ported from quota-guard) |
 | `src/main/chatlog.ts` | Turns SDK and transcript messages into chat items |
 | `src/main/envfiles.ts` | `.env` parsing |

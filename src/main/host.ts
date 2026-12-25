@@ -13,6 +13,7 @@ import type { AppState, NewProjectInput, PendingResponse, Project, Settings } fr
 import { AddonStore } from './addons.ts'
 import { parseConnectLink, saveClientLink } from './clientLink.ts'
 import { DeckServer, deckSummary } from './deck.ts'
+import { PcTools } from './pcTools.ts'
 import { countWaiting, PeerHub } from './peers.ts'
 import { lanAddresses, newToken, RemoteServer, tailscaleAddresses } from './remote.ts'
 import { screenshotAndQuit } from './screenshot.ts'
@@ -40,7 +41,14 @@ const log = (line: string) => {
 }
 
 const store = new Store(userData, '')
-const sessions = new SessionManager(store, join(userData, 'handoffs'), log, new AddonStore(join(userData, 'addons'), log))
+const peers = new PeerHub(join(userData, 'peers.json'), log)
+const sessions = new SessionManager(
+  store,
+  join(userData, 'handoffs'),
+  log,
+  new AddonStore(join(userData, 'addons'), log),
+  new PcTools(peers, hostname(), log),
+)
 const usage = new UsageLedger(join(userData, 'usage.json'), claudeProjectsDir(), log)
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -187,7 +195,6 @@ async function startUsage(): Promise<void> {
 
 // ---- remote access ----------------------------------------------------------------------------
 
-const peers = new PeerHub(join(userData, 'peers.json'), log)
 const remote = new RemoteServer({
   staticDir: rendererDir,
   sharedFolder: () => store.settings.sharedFolder,

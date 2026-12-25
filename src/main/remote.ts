@@ -15,7 +15,7 @@ import { pipeline } from 'node:stream/promises'
 import QRCode from 'qrcode'
 import { WebSocket, WebSocketServer } from 'ws'
 
-import type { PeerHub, Relay } from './peers.ts'
+import { PEER_HEADER, type PeerHub, type Relay } from './peers.ts'
 import { resolveShared, saveShared } from './sharedFolder.ts'
 import { DESKTOP_ONLY, INVOKE_CHANNELS, type InvokeChannel, type WireToClient, type WireToServer } from '../shared/api.ts'
 import type { PcStatus, RemoteInfo, Settings } from '../shared/types.ts'
@@ -90,7 +90,7 @@ function sameOrigin(req: IncomingMessage): boolean {
 export class RemoteServer {
   private servers: Server[] = []
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 }) // room for photos
-  private readonly clients = new Map<WebSocket, { viewer: string; alive: boolean; relay: Relay | null }>()
+  private readonly clients = new Map<WebSocket, { viewer: string; alive: boolean; relay: Relay | null; peer: boolean }>()
   private settings: RemoteSettings | null = null
   private error: string | undefined
   private lastPcs = ''
@@ -181,7 +181,7 @@ export class RemoteServer {
         // The links still work without the picture.
       }
     }
-    return { running: true, urls, qr, error: this.error, hasTailscale, clients: this.clients.size }
+    return { running: true, urls, qr, error: this.error, hasTailscale, clients: this.phones() }
   }
 
   broadcast(event: 'state' | 'chat' | 'handoff' | 'select', payload: unknown): void {
@@ -198,6 +198,21 @@ export class RemoteServer {
     if (data === this.lastPcs) return
     this.lastPcs = data
     for (const ws of this.clients.keys()) if (ws.readyState === WebSocket.OPEN) ws.send(data)
+  }
+
+  /** Connected devices, not counting other PCs. */
+  private phones(): number {
+    return [...this.clients.values()].filter(c => !c.peer).length
+  }
+
+  /**
+   * Follows the other PCs while a phone is connected. Another PC doesn't count: two PCs that list
+   * each other would keep each other's connections open forever.
+   */
+  private watch(): void {
+    const on = this.phones() > 0
+    this.deps.peers.watch(on)
+    if (!on) this.lastPcs = ''
   }
 
   // ---- auth --------------------------------------------------------------------------------
@@ -381,8 +396,8 @@ export class RemoteServer {
           () => ws.close(),
         )
       : null
-    this.clients.set(ws, { viewer, alive: true, relay })
-    this.deps.peers.watch(true)
+    this.clients.set(ws, { viewer, alive: true, relay, peer: req.headers[PEER_HEADER] !== undefined })
+    this.watch()
     send({ event: 'pcs', payload: this.deps.pcs() })
     if (pc && !relay) send({ event: 'pc', payload: { online: false, gone: true } })
     this.deps.log(`remote: ${viewer} connected (${this.clients.size} now)`)
@@ -397,10 +412,7 @@ export class RemoteServer {
     ws.on('close', () => {
       relay?.close()
       this.clients.delete(ws)
-      if (this.clients.size === 0) {
-        this.deps.peers.watch(false)
-        this.lastPcs = ''
-      }
+      this.watch()
       this.deps.onDisconnect(viewer)
     })
     ws.on('error', err => this.deps.log(`remote: socket error ${String(err)}`))
