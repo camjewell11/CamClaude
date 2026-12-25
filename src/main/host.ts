@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 
 import type { CamApi, FolderInfo, InvokeChannel } from '../shared/api.ts'
 import { cleanEffort } from '../shared/effort.ts'
@@ -12,6 +13,7 @@ import type { AppState, NewProjectInput, PendingResponse, Project, Settings } fr
 import { AddonStore } from './addons.ts'
 import { parseConnectLink, saveClientLink } from './clientLink.ts'
 import { DeckServer, deckSummary } from './deck.ts'
+import { countWaiting, PeerHub } from './peers.ts'
 import { lanAddresses, newToken, RemoteServer, tailscaleAddresses } from './remote.ts'
 import { screenshotAndQuit } from './screenshot.ts'
 import { SessionManager } from './sessions.ts'
@@ -185,19 +187,25 @@ async function startUsage(): Promise<void> {
 
 // ---- remote access ----------------------------------------------------------------------------
 
+const peers = new PeerHub(join(userData, 'peers.json'), log)
 const remote = new RemoteServer({
   staticDir: rendererDir,
   sharedFolder: () => store.settings.sharedFolder,
   invoke: (viewer, method, args) => dispatch(viewer, method, args),
   onDisconnect: viewer => sessions.setFocus(viewer, null),
+  peers,
+  pcs: () => [{ id: '', name: hostname(), online: true, waiting: countWaiting(sessions.views()) }, ...peers.status()],
   log,
 })
+peers.onChange = () => remote.pushPcs()
 
 /** Sends an event to the desktop window and every connected phone (and state to the deck). */
 function send(event: 'state' | 'chat' | 'handoff' | 'select', payload: unknown): void {
   win?.webContents.send(`cam:${event}`, payload)
   remote.broadcast(event, payload)
-  if (event === 'state') deck.push()
+  if (event !== 'state') return
+  deck.push()
+  remote.pushPcs()
 }
 
 // ---- stream deck ------------------------------------------------------------------------------
@@ -301,6 +309,27 @@ function folderInfo(path: string): FolderInfo {
   }
 }
 
+/** Checks another PC's connect link by signing in with it once. Returns its normal form. */
+async function checkLink(text: unknown): Promise<{ link: string; host: string }> {
+  const parsed = parseConnectLink(String(text))
+  if ('error' in parsed) throw new Error(parsed.error)
+  const name = new URL(parsed.link).hostname
+  if (['localhost', '127.0.0.1', ...tailscaleAddresses(), ...lanAddresses()].includes(name)) {
+    throw new Error("That's this PC's own link. Paste the link from the other PC.")
+  }
+  let res: Response
+  try {
+    res = await fetch(parsed.link, { redirect: 'manual', signal: AbortSignal.timeout(6000) })
+  } catch {
+    throw new Error(
+      `Couldn't reach ${parsed.host}. Check that Tailscale is connected on both PCs and that remote access is on in CamClaude there.`,
+    )
+  }
+  if (res.status === 401) throw new Error('The other PC rejected the link. Copy a fresh one from its Settings.')
+  if (res.status !== 302) throw new Error(`${parsed.host} answered, but not as CamClaude (HTTP ${res.status}).`)
+  return parsed
+}
+
 const REMOTE_KEYS: (keyof Settings)[] = ['remoteEnabled', 'remotePort', 'remoteScope', 'remoteToken']
 
 const handlers: Handlers = {
@@ -383,26 +412,26 @@ const handlers: Handlers = {
     send('state', state())
     return remote.info()
   },
+  otherPcs: async () => peers.list(),
+  addPc: async (name, text) => {
+    const { link, host } = await checkLink(text)
+    peers.add(String(name).trim().slice(0, 40) || host, link)
+    log(`added ${host} to the phone's PCs`)
+    return peers.list()
+  },
+  removePc: async id => {
+    peers.remove(id)
+    return peers.list()
+  },
   connectToPc: async text => {
-    const parsed = parseConnectLink(String(text))
-    if ('error' in parsed) throw new Error(parsed.error)
-    const hostname = new URL(parsed.link).hostname
-    if (['localhost', '127.0.0.1', ...tailscaleAddresses(), ...lanAddresses()].includes(hostname)) {
-      throw new Error("That's this PC's own link. Paste the link from the other PC.")
+    const working = () => {
+      if (sessions.views().some(s => s.status === 'running' || s.status === 'handing-off' || s.status === 'needs-input')) {
+        throw new Error('A session on this PC is still working. Wait for it to finish, then connect.')
+      }
     }
-    if (sessions.views().some(s => s.status === 'running' || s.status === 'handing-off' || s.status === 'needs-input')) {
-      throw new Error('A session on this PC is still working. Wait for it to finish, then connect.')
-    }
-    let res: Response
-    try {
-      res = await fetch(parsed.link, { redirect: 'manual', signal: AbortSignal.timeout(6000) })
-    } catch {
-      throw new Error(
-        `Couldn't reach ${parsed.host}. Check that Tailscale is connected on both PCs and that remote access is on in CamClaude there.`,
-      )
-    }
-    if (res.status === 401) throw new Error('The other PC rejected the link. Copy a fresh one from its Settings.')
-    if (res.status !== 302) throw new Error(`${parsed.host} answered, but not as CamClaude (HTTP ${res.status}).`)
+    working()
+    const parsed = await checkLink(text)
+    working()
     saveClientLink(userData, parsed.link)
     log(`switching to client mode for ${parsed.host}`)
     // Let the reply reach the window before it closes.

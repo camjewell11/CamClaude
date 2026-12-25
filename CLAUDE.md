@@ -23,6 +23,9 @@ See README.md for features and layout.
   for phones (src/renderer/remoteApi.ts → src/main/remote.ts → `dispatch` in host.ts). A new call
   needs its name in `INVOKE_CHANNELS`, and `DESKTOP_ONLY` if it only makes sense at the PC.
   Events reach both through `send()` in host.ts, never `win.webContents.send` directly.
+- A phone can show another PC's sessions: `/ws?pc=<id>` and `/shared/...?pc=<id>` go through `PeerHub`
+  (src/main/peers.ts) to that PC's own phone server. That PC might run an older version, so the relay
+  must use only calls and events it already has. Links hold tokens: keep them out of `AppState`.
 - `src/main/index.ts` only picks a mode: `host.ts` (the full app) or `client.ts` (client mode, when
   `client.json` exists in userData). Both are separate Rollup entries in `electron.vite.config.ts`
   so they build next to `index.js`; their `../renderer` and `../preload` paths depend on that.

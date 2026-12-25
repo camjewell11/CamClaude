@@ -85,6 +85,21 @@ socket checks the cookie and the page's origin. Anyone with the link can run com
 through Claude, so treat it like a password. The connection is plain HTTP; Tailscale encrypts it
 on the way, but on "Any network" without Tailscale, it travels unencrypted over your Wi-Fi.
 
+## See another PC's sessions on your phone
+
+If you run CamClaude on more than one PC, your phone can switch between them without a second icon. The
+phone stays connected to one PC, which passes everything on to the others.
+
+1. On the other PC, install Tailscale, sign in to the same account, turn on **Allow access from my
+   phone**, and copy the link.
+2. On the PC your phone connects to, open Settings → **Other PCs on my phone**. Enter a name, paste the
+   link, and select **Add**.
+
+A switch appears at the top of the phone's sidebar, with a count of the sessions that need you on each
+PC. The phone remembers the last PC you chose. Both PCs must be on and awake to see the other PC's
+sessions. **Sign out all devices** on the other PC breaks its saved link; add the new link to fix it.
+The links are saved in `%APPDATA%\camclaude\peers.json` and work like passwords.
+
 ## Use it from another PC
 
 A second PC can run CamClaude as a window onto the first one, in its own desktop window. Sessions,

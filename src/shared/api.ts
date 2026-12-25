@@ -7,6 +7,8 @@ import type {
   Attachment,
   KnownFolder,
   NewProjectInput,
+  PcSetup,
+  PcStatus,
   PendingResponse,
   Project,
   RemoteInfo,
@@ -21,6 +23,9 @@ export interface FolderInfo {
   hasClaudeMd: boolean
   envFiles: string[]
 }
+
+/** down: this device lost the PC serving the page. pc-down: that PC can't reach the chosen one. */
+export type LinkState = 'up' | 'down' | 'pc-down'
 
 export interface CamApi {
   getState(): Promise<AppState>
@@ -80,6 +85,10 @@ export interface CamApi {
    * window onto that PC. Its own sessions stop running here.
    */
   connectToPc(link: string): Promise<void>
+  /** Desktop only: the other PCs phones can switch to. add checks the connect link first. */
+  otherPcs(): Promise<PcSetup[]>
+  addPc(name: string, link: string): Promise<PcSetup[]>
+  removePc(id: string): Promise<PcSetup[]>
 
   onState(cb: (s: AppState) => void): () => void
   onChat(cb: (u: ChatUpdate) => void): () => void
@@ -89,12 +98,25 @@ export interface CamApi {
 
   /** True in a browser on another device; false in the desktop window. */
   isRemote: boolean
-  /** Remote only: the link to the PC dropped (false) or came back (true). */
-  onConnection?(cb: (connected: boolean) => void): () => void
+  /** Remote only: the link to the PC dropped or came back. */
+  onConnection?(cb: (link: LinkState) => void): () => void
+  /** Remote only: the PCs to choose from, the one serving this page first. Calls back at once if known. */
+  onPcs?(cb: (pcs: PcStatus[]) => void): () => void
+  /** Remote only: the chosen PC's id, '' for the one serving this page. */
+  currentPc?(): string
+  selectPc?(id: string): void
+  onPcChange?(cb: (id: string) => void): () => void
 }
 
 /** Calls that only make sense at the PC; a remote client can't make them. */
-export const DESKTOP_ONLY: readonly (keyof CamApi)[] = ['pickFolder', 'openFolder', 'connectToPc']
+export const DESKTOP_ONLY: readonly (keyof CamApi)[] = [
+  'pickFolder',
+  'openFolder',
+  'connectToPc',
+  'otherPcs',
+  'addPc',
+  'removePc',
+]
 
 /** What the preload gives a window that shows another PC's CamClaude (client mode). */
 export interface CamClientBridge {
@@ -136,6 +158,9 @@ export const INVOKE_CHANNELS = [
   'remoteInfo',
   'regenerateRemoteToken',
   'connectToPc',
+  'otherPcs',
+  'addPc',
+  'removePc',
 ] as const satisfies readonly (keyof CamApi)[]
 
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
@@ -145,3 +170,6 @@ export type WireToServer = { id: number; method: InvokeChannel; args: unknown[] 
 export type WireToClient =
   | { id: number; result?: unknown; error?: string }
   | { event: 'state' | 'chat' | 'handoff' | 'select'; payload: unknown }
+  | { event: 'pcs'; payload: PcStatus[] }
+  /** The other PC this socket was opened for came up or went away; `gone`: it's no longer in the list. */
+  | { event: 'pc'; payload: { online: boolean; rejected?: boolean; gone?: boolean } }

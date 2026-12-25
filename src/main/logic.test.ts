@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+
+import { WebSocket } from 'ws'
 
 import { parseEnv } from './envfiles.ts'
 import { cleanSharedFolder, isInShared, listShared, resolveShared, saveShared, sharedToolAllowed } from './sharedFolder.ts'
@@ -39,6 +41,8 @@ import {
   UsageLedger,
   weekStartDay,
 } from './usage.ts'
+import { countWaiting, PeerHub } from './peers.ts'
+import { RemoteServer } from './remote.ts'
 import { clearClientLink, parseConnectLink, readClientLink, saveClientLink } from './clientLink.ts'
 import { deckSummary, parseDeckCommand } from './deck.ts'
 import { DEFAULT_SETTINGS, type AppState, type SessionView } from '../shared/types.ts'
@@ -740,4 +744,103 @@ test('shared uploads never replace a file and leave nothing behind when they bre
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a phone reaches another PC through this one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'camclaude-peers-'))
+  mkdirSync(join(dir, 'share'))
+  writeFileSync(join(dir, 'share', 'a b.txt'), 'from the other PC')
+  const quiet = () => undefined
+  const sessions = [{ archived: false, status: 'needs-input' }, { archived: true, status: 'error' }]
+  const make = (name: string, port: number, token: string, peers: PeerHub, invoke: (m: string) => unknown) => {
+    const server = new RemoteServer({
+      staticDir: dir,
+      sharedFolder: () => (name === 'b' ? join(dir, 'share') : ''),
+      invoke: async (_v, method) => invoke(method),
+      onDisconnect: quiet,
+      peers,
+      pcs: () => [{ id: '', name, online: true, waiting: 0 }, ...peers.status()],
+      log: quiet,
+    })
+    peers.onChange = () => server.pushPcs()
+    return { server, start: () => server.apply({ remoteEnabled: true, remotePort: port, remoteScope: 'tailscale', remoteToken: token }) }
+  }
+  const hubA = new PeerHub(join(dir, 'a.json'), quiet)
+  const a = make('a', 18765, 'token-a', hubA, () => 'answer from a')
+  const b = make('b', 18766, 'token-b', new PeerHub(join(dir, 'b.json'), quiet), m => (m === 'getState' ? { sessions } : 'answer from b'))
+  const seen: Record<string, unknown>[] = []
+  const until = async (ok: (m: Record<string, unknown>) => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      const found = seen.find(ok)
+      if (found) return found
+      await new Promise(r => setTimeout(r, 25))
+    }
+    throw new Error(`never came: ${JSON.stringify(seen)}`)
+  }
+  let phone: WebSocket | undefined
+  try {
+    await Promise.all([a.start(), b.start()])
+    hubA.add('B', 'http://127.0.0.1:18766/?t=token-b')
+    const [{ id }] = hubA.list()
+    assert.ok(!JSON.stringify([hubA.list(), hubA.status()]).includes('token-b'))
+    assert.equal(new PeerHub(join(dir, 'a.json'), quiet).list()[0].id, id)
+
+    const origin = 'http://127.0.0.1:18765'
+    const Cookie = 'camclaude_token=token-a'
+    phone = new WebSocket(`ws://127.0.0.1:18765/ws?pc=${id}`, { origin, headers: { Cookie } })
+    phone.on('message', d => seen.push(JSON.parse(d.toString())))
+    await until(m => m.event === 'pc' && (m.payload as { online: boolean }).online)
+    phone.send(JSON.stringify({ id: 1, method: 'getChat', args: [] }))
+    assert.equal((await until(m => m.id === 1)).result, 'answer from b')
+    // The other PC still refuses desktop-only calls.
+    phone.send(JSON.stringify({ id: 2, method: 'addPc', args: [] }))
+    assert.match(String((await until(m => m.id === 2)).error), /Not available/)
+    // Its waiting count arrives, and only this PC's list of PCs does.
+    await until(m => m.event === 'pcs' && (m.payload as { waiting: number }[])[1]?.waiting === 1)
+    assert.ok(seen.filter(m => m.event === 'pcs').every(m => (m.payload as { name: string }[])[0].name === 'a'))
+    // Events from this PC don't reach a phone that shows the other one.
+    a.server.broadcast('chat', 'a')
+    b.server.broadcast('chat', 'b')
+    await until(m => m.event === 'chat')
+    assert.deepEqual(seen.filter(m => m.event === 'chat').map(m => m.payload), ['b'])
+
+    // Shared files come from the other PC, and need this PC's cookie and origin.
+    const file = `${origin}/shared/a%20b.txt?pc=${id}`
+    assert.equal(await (await fetch(file, { headers: { Cookie } })).text(), 'from the other PC')
+    assert.equal((await fetch(file)).status, 401)
+    const put = (o: string) => fetch(`${origin}/shared/up.txt?pc=${id}`, { method: 'PUT', body: 'hi', headers: { Cookie, Origin: o } })
+    assert.equal((await put('http://evil.example')).status, 403)
+    assert.equal((await put(origin)).status, 201)
+    assert.equal(readFileSync(join(dir, 'share', 'up.txt'), 'utf8'), 'hi')
+
+    // The other PC goes away, then comes back.
+    seen.length = 0
+    await b.server.stop()
+    await until(m => m.event === 'pc' && !(m.payload as { online: boolean }).online)
+    phone.send(JSON.stringify({ id: 3, method: 'getChat', args: [] }))
+    assert.match(String((await until(m => m.id === 3)).error), /reach B/)
+    assert.equal((await fetch(file, { headers: { Cookie } })).status, 502)
+    seen.length = 0
+    await b.start()
+    for (let i = 0; i < 300 && !seen.some(m => m.event === 'pc' && (m.payload as { online: boolean }).online); i++) {
+      await new Promise(r => setTimeout(r, 25))
+    }
+    phone.send(JSON.stringify({ id: 4, method: 'getChat', args: [] }))
+    assert.equal((await until(m => m.id === 4)).result, 'answer from b')
+
+    // Removing a PC hangs up on the phone showing it, and tells it why when it reconnects.
+    const hungUp = new Promise(r => phone?.once('close', r))
+    hubA.remove(id)
+    await hungUp
+    seen.length = 0
+    phone = new WebSocket(`ws://127.0.0.1:18765/ws?pc=${id}`, { origin, headers: { Cookie } })
+    phone.on('message', d => seen.push(JSON.parse(d.toString())))
+    await until(m => m.event === 'pc' && (m.payload as { gone?: boolean }).gone === true)
+  } finally {
+    phone?.terminate()
+    await Promise.all([a.server.stop(), b.server.stop()])
+    hubA.watch(false)
+    rmSync(dir, { recursive: true, force: true })
+  }
+  assert.equal(countWaiting([{ archived: false, status: 'error' }, { archived: false, status: 'running' }]), 1)
 })

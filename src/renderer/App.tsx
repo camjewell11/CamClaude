@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import type { LinkState } from '@shared/api'
 import type { AppState, ChatItem, ChatUpdate } from '@shared/types'
 import { ChatView } from './components/ChatView'
 import { HomeView } from './components/HomeView'
@@ -9,6 +10,7 @@ import { SharedView } from './components/SharedView'
 import { NewProjectDialog } from './components/NewProjectDialog'
 import { ProjectDialog } from './components/ProjectDialog'
 import { SettingsDialog } from './components/SettingsDialog'
+import { PcSwitch, usePcs } from './components/PcSwitch'
 import { Sidebar } from './components/Sidebar'
 import { hideKeyboard, useBackToClose, useDrawerSwipe, useKeyboardDismiss } from './touch'
 import { cam } from './util'
@@ -40,7 +42,10 @@ export function App() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [drawer, setDrawer] = useState(false) // the sidebar on a narrow (phone) screen
-  const [connected, setConnected] = useState(true)
+  const [link, setLink] = useState<LinkState>('up')
+  const connected = link === 'up'
+  const pcs = usePcs()
+  const pc = pcs.find(p => p.id === (cam().currentPc?.() ?? ''))
   const loaded = useRef(new Set<string>())
   const lastProject = useRef<string | undefined>(undefined)
   const appRef = useRef<HTMLDivElement>(null)
@@ -54,7 +59,7 @@ export function App() {
     if (drawer) hideKeyboard()
   }, [drawer])
 
-  useEffect(() => cam().onConnection?.(setConnected), [])
+  useEffect(() => cam().onConnection?.(setLink), [])
 
   // Choosing anything in the sidebar closes the drawer.
   const select = useCallback((v: View) => {
@@ -63,7 +68,8 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    void cam().getState().then(setState)
+    // If this fails, the state arrives when the connection does.
+    void cam().getState().then(setState, () => undefined)
     const offs = [
       cam().onState(setState),
       cam().onChat(u => {
@@ -80,28 +86,31 @@ export function App() {
   const selectedId = view.kind === 'session' ? view.id : null
   useEffect(() => {
     // A hidden tab (a locked phone) isn't watching, so sessions there still get marked new.
-    const report = () => void cam().setFocus(document.hidden ? null : selectedId)
+    const report = () => void cam().setFocus(document.hidden ? null : selectedId).catch(() => undefined)
     report()
     document.addEventListener('visibilitychange', report)
     return () => document.removeEventListener('visibilitychange', report)
   }, [selectedId, connected])
 
   useEffect(() => {
-    if (!selectedId || loaded.current.has(selectedId)) return
+    if (!connected || !selectedId || loaded.current.has(selectedId)) return
     void cam()
       .getChat(selectedId)
       .then(items => {
         loaded.current.add(selectedId)
         setChats(c => ({ ...c, [selectedId]: items }))
       })
-  }, [selectedId])
+      .catch(() => undefined) // tried again when the connection comes back
+  }, [selectedId, connected])
 
   const session = state?.sessions.find(s => s.id === selectedId)
   if (session) lastProject.current = session.projectId
   if (view.kind === 'home' && view.projectId) lastProject.current = view.projectId
 
   // The tab and window title show how many sessions are waiting on you.
-  const waiting = state?.sessions.filter(s => !s.archived && s.status === 'needs-input').length ?? 0
+  const waiting =
+    (state?.sessions.filter(s => !s.archived && s.status === 'needs-input').length ?? 0) +
+    pcs.reduce((n, p) => (p === pc ? n : n + p.waiting), 0)
   useEffect(() => {
     document.title = waiting ? `(${waiting}) CamClaude` : 'CamClaude'
   }, [waiting])
@@ -143,7 +152,20 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [newSession])
 
-  if (!state) return <div className="app loading" ref={appRef} />
+  const lost = link === 'pc-down' && pc ? `Can't reach ${pc.name}` : 'Reconnecting to your PC…'
+
+  if (!state) {
+    return (
+      <div className="app loading" ref={appRef}>
+        {pcs.length > 1 && (
+          <div className="pc-wait">
+            <PcSwitch pcs={pcs} />
+            <p>{connected ? 'Connecting…' : link === 'pc-down' ? `${lost}. Check that it's on and awake.` : lost}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const project = session ? state.projects.find(p => p.id === session.projectId) : undefined
 
@@ -151,9 +173,10 @@ export function App() {
 
   return (
     <div className={`app ${drawer ? 'drawer-open' : ''}`} ref={appRef}>
-      {!connected && <div className="conn-banner">Reconnecting to your PC…</div>}
+      {!connected && <div className="conn-banner">{lost}</div>}
       <Sidebar
         state={state}
+        pcs={pcs}
         view={view}
         onSelect={select}
         onNewSession={id => {

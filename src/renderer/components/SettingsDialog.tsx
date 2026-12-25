@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import type { RemoteInfo, Settings } from '@shared/types'
+import type { PcSetup, RemoteInfo, Settings } from '@shared/types'
 import { cam, copyText, errorText } from '../util'
 import { Field, Modal } from './Modal'
 
@@ -155,6 +155,72 @@ function RemoteSection({ settings }: { settings: Settings }) {
   )
 }
 
+/** The other PCs phones can switch to through this one. Changes apply immediately. */
+function OtherPcsSection() {
+  const [pcs, setPcs] = useState<PcSetup[]>([])
+  const [name, setName] = useState('')
+  const [link, setLink] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => void cam().otherPcs().then(setPcs, () => undefined), [])
+
+  const add = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      setPcs(await cam().addPc(name, link))
+      setName('')
+      setLink('')
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="remote">
+      <p className="field-hint">
+        Your phone keeps its connection to this PC and gets a switch for each PC you add here. On the other PC, turn on
+        remote access and copy its link. This PC must be on for your phone to reach the others.
+      </p>
+      {pcs.map(p => (
+        <div key={p.id} className="row">
+          <span className="grow">
+            {p.name} <span className="field-hint">{p.host}</span>
+          </span>
+          <button className="btn ghost danger-text" onClick={() => void cam().removePc(p.id).then(setPcs)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="row">
+        <input
+          className="text-input narrow"
+          placeholder="Name"
+          aria-label="Name of the other PC"
+          maxLength={40}
+          value={name}
+          disabled={busy}
+          onChange={e => setName(e.target.value)}
+        />
+        <input
+          className="text-input grow"
+          placeholder="http://100.x.x.x:8765/?t=…"
+          aria-label="Connect link of the other PC"
+          value={link}
+          disabled={busy}
+          onChange={e => setLink(e.target.value)}
+        />
+        <button className="btn" disabled={busy || !name.trim() || !link.trim()} onClick={() => void add()}>
+          {busy ? 'Checking…' : 'Add'}
+        </button>
+      </div>
+      {error && <div className="error-line">{error}</div>}
+    </div>
+  )
+}
+
 /** Turns this install into a window onto another PC's CamClaude. */
 function ConnectSection() {
   const [link, setLink] = useState('')
@@ -290,6 +356,13 @@ export function SettingsDialog({ settings, onClose }: { settings: Settings; onCl
 
       <h3>Remote access</h3>
       <RemoteSection settings={settings} />
+
+      {!cam().isRemote && settings.remoteEnabled && (
+        <>
+          <h3>Other PCs on my phone</h3>
+          <OtherPcsSection />
+        </>
+      )}
 
       {!cam().isRemote && (
         <>

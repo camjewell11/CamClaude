@@ -15,9 +15,10 @@ import { pipeline } from 'node:stream/promises'
 import QRCode from 'qrcode'
 import { WebSocket, WebSocketServer } from 'ws'
 
+import type { PeerHub, Relay } from './peers.ts'
 import { resolveShared, saveShared } from './sharedFolder.ts'
 import { DESKTOP_ONLY, INVOKE_CHANNELS, type InvokeChannel, type WireToClient, type WireToServer } from '../shared/api.ts'
-import type { RemoteInfo, Settings } from '../shared/types.ts'
+import type { PcStatus, RemoteInfo, Settings } from '../shared/types.ts'
 
 type RemoteSettings = Pick<Settings, 'remoteEnabled' | 'remotePort' | 'remoteScope' | 'remoteToken'>
 
@@ -28,6 +29,9 @@ export interface RemoteDeps {
   sharedFolder: () => string
   invoke: (viewer: string, method: InvokeChannel, args: unknown[]) => Promise<unknown>
   onDisconnect: (viewer: string) => void
+  peers: PeerHub
+  /** Every PC a phone can choose, this one first. */
+  pcs: () => PcStatus[]
   log: (line: string) => void
 }
 
@@ -86,15 +90,16 @@ function sameOrigin(req: IncomingMessage): boolean {
 export class RemoteServer {
   private servers: Server[] = []
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 }) // room for photos
-  private readonly clients = new Map<WebSocket, { viewer: string; alive: boolean }>()
+  private readonly clients = new Map<WebSocket, { viewer: string; alive: boolean; relay: Relay | null }>()
   private settings: RemoteSettings | null = null
   private error: string | undefined
+  private lastPcs = ''
   private heartbeat: NodeJS.Timeout | undefined
   private readonly deps: RemoteDeps
 
   constructor(deps: RemoteDeps) {
     this.deps = deps
-    this.wss.on('connection', ws => this.onConnection(ws))
+    this.wss.on('connection', (ws, req) => this.onConnection(ws, req))
   }
 
   // ---- lifecycle ---------------------------------------------------------------------------
@@ -140,8 +145,12 @@ export class RemoteServer {
 
   async stop(): Promise<void> {
     if (this.heartbeat) clearInterval(this.heartbeat)
-    for (const ws of this.clients.keys()) ws.close(1001, 'Server stopped')
+    for (const [ws, c] of this.clients) {
+      c.relay?.close()
+      ws.close(1001, 'Server stopped')
+    }
     this.clients.clear()
+    this.deps.peers.watch(false)
     await Promise.all(
       this.servers.map(
         s =>
@@ -178,6 +187,16 @@ export class RemoteServer {
   broadcast(event: 'state' | 'chat' | 'handoff' | 'select', payload: unknown): void {
     if (this.clients.size === 0) return
     const data = JSON.stringify({ event, payload } satisfies WireToClient)
+    // A phone looking at another PC gets that PC's events instead.
+    for (const [ws, c] of this.clients) if (!c.relay && ws.readyState === WebSocket.OPEN) ws.send(data)
+  }
+
+  /** Tells every phone which PCs it can choose, when that changed. */
+  pushPcs(): void {
+    if (this.clients.size === 0) return
+    const data = JSON.stringify({ event: 'pcs', payload: this.deps.pcs() } satisfies WireToClient)
+    if (data === this.lastPcs) return
+    this.lastPcs = data
     for (const ws of this.clients.keys()) if (ws.readyState === WebSocket.OPEN) ws.send(data)
   }
 
@@ -285,6 +304,12 @@ export class RemoteServer {
   /** GET /shared/<path> downloads a file; PUT /shared/<folder>/<name> uploads one. */
   private async shared(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.authed(req)) return this.denied(res)
+    const pc = new URL(req.url ?? '/', 'http://x').searchParams.get('pc')
+    if (pc) {
+      if (req.method === 'PUT' && !sameOrigin(req)) return this.plain(res, 403, 'Wrong origin')
+      if (!this.deps.peers.forward(pc, req, res)) this.plain(res, 404, 'That PC was removed.')
+      return
+    }
     const root = this.deps.sharedFolder()
     try {
       const rel = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice('/shared/'.length))
@@ -343,17 +368,39 @@ export class RemoteServer {
     this.wss.handleUpgrade(req, socket, head, ws => this.wss.emit('connection', ws, req))
   }
 
-  private onConnection(ws: WebSocket): void {
+  private onConnection(ws: WebSocket, req: IncomingMessage): void {
     const viewer = `remote:${randomUUID()}`
-    this.clients.set(ws, { viewer, alive: true })
+    const send = (msg: WireToClient) => ws.send(JSON.stringify(msg))
+    const pc = new URL(req.url ?? '/', 'http://x').searchParams.get('pc')
+    const relay = pc
+      ? this.deps.peers.relay(
+          pc,
+          raw => {
+            if (ws.readyState === WebSocket.OPEN) ws.send(raw)
+          },
+          () => ws.close(),
+        )
+      : null
+    this.clients.set(ws, { viewer, alive: true, relay })
+    this.deps.peers.watch(true)
+    send({ event: 'pcs', payload: this.deps.pcs() })
+    if (pc && !relay) send({ event: 'pc', payload: { online: false, gone: true } })
     this.deps.log(`remote: ${viewer} connected (${this.clients.size} now)`)
     ws.on('pong', () => {
       const c = this.clients.get(ws)
       if (c) c.alive = true
     })
-    ws.on('message', data => void this.onMessage(ws, viewer, data.toString()))
+    ws.on('message', data => {
+      if (relay) relay.message(data.toString())
+      else if (!pc) void this.onMessage(ws, viewer, data.toString())
+    })
     ws.on('close', () => {
+      relay?.close()
       this.clients.delete(ws)
+      if (this.clients.size === 0) {
+        this.deps.peers.watch(false)
+        this.lastPcs = ''
+      }
       this.deps.onDisconnect(viewer)
     })
     ws.on('error', err => this.deps.log(`remote: socket error ${String(err)}`))

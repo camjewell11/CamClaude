@@ -6,7 +6,13 @@ import { FileIcon, FolderIcon } from './Icons'
 import { MenuButton } from './MenuButton'
 
 const url = (path: string, name: string) =>
-  `/shared/${[...path.split('/').filter(Boolean), name].map(encodeURIComponent).join('/')}`
+  `/shared/${[...path.split('/').filter(Boolean), name].map(encodeURIComponent).join('/')}${pcQuery()}`
+
+/** Another PC might share a different folder, so files come from the PC being shown. */
+const pcQuery = () => {
+  const pc = cam().currentPc?.()
+  return pc ? `?pc=${encodeURIComponent(pc)}` : ''
+}
 
 /** The shared folder on a phone or client window: browse, download, and upload. */
 export function SharedView({ onMenu, waiting }: { onMenu: () => void; waiting: number }) {

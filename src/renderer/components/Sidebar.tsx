@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { movedIds } from '@shared/order'
-import type { AppState, Project, RateWindow, SessionView, UsageRow } from '@shared/types'
+import type { AppState, PcStatus, Project, RateWindow, SessionView, UsageRow } from '@shared/types'
 import type { View } from '../App'
 import { ago, cam, clock, indicator, INDICATOR_LABEL, money, type Indicator } from '../util'
 import { ArchiveIcon, ChevronIcon, FolderIcon, GearIcon, GripIcon, MoreIcon, PinIcon, PlusIcon, SearchIcon } from './Icons'
 import { Menu, type MenuItem } from './Menu'
+import { PcSwitch } from './PcSwitch'
 import { useLongPress } from '../touch'
 
 interface Props {
   state: AppState
+  pcs: PcStatus[]
   view: View
   onSelect: (v: View) => void
   onNewSession: (projectId?: string) => void
@@ -26,7 +28,7 @@ export function StatusDot({ value, title }: { value: Indicator; title?: string }
   return <span className={`dot dot-${value}`} title={title ?? INDICATOR_LABEL[value]} aria-label={INDICATOR_LABEL[value]} />
 }
 
-export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onProjectSettings, onSettings }: Props) {
+export function Sidebar({ state, pcs, view, onSelect, onNewSession, onNewProject, onProjectSettings, onSettings }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
   const [showArchived, setShowArchived] = useState(false)
   /** The project being dragged, and where it would land. */
@@ -77,6 +79,7 @@ export function Sidebar({ state, view, onSelect, onNewSession, onNewProject, onP
       <div className="sidebar-top drag">
         <span className="brand">CamClaude</span>
       </div>
+      <PcSwitch pcs={pcs} />
 
       <div className="sidebar-actions">
         <button className="side-button primary-ish" onClick={() => onNewSession()} title="New session (Ctrl+N)">

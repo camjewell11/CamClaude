@@ -116,6 +116,22 @@ export interface RemoteInfo {
   clients: number
 }
 
+/** Another PC a phone can reach through this one, as Settings lists it. */
+export interface PcSetup {
+  id: string
+  name: string
+  host: string
+}
+
+/** A PC in the phone's switcher. The PC that serves the page has the id ''. */
+export interface PcStatus {
+  id: string
+  name: string
+  online: boolean
+  /** Sessions there that need you. */
+  waiting: number
+}
+
 export interface RateWindow {
   kind: string
   /** 0-100 */
